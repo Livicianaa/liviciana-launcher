@@ -1331,6 +1331,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private fun openControlCenter() {
         if (isDrawerOpen || isOverlayOpen()) return
+        if (ShadeAccessibilityService.instance != null) {
+            ShadeAccessibilityService.openControlCenter()
+            return
+        }
         setHomeContentHidden(true)
         controlCenterView.show()
         controlCenterView.findViewById<View>(R.id.ccScrim)?.let { scrim ->
@@ -1364,6 +1368,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private fun openNotifications() {
         if (isDrawerOpen || isOverlayOpen()) return
+        if (ShadeAccessibilityService.instance != null) {
+            ShadeAccessibilityService.openNotifications()
+            return
+        }
         setHomeContentHidden(true)
         notificationPanelView.show()
     }

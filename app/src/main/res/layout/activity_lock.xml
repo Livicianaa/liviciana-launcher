@@ -22,60 +22,19 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
-        <LinearLayout
-            android:id="@+id/topBar"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="22dp"
-            android:paddingTop="16dp"
-            android:paddingEnd="22dp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent">
-
-            <TextView
-                android:id="@+id/brandText"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:fontFamily="@font/inter_medium"
-                android:includeFontPadding="false"
-                android:shadowColor="#40000000"
-                android:shadowDy="1"
-                android:shadowRadius="4"
-                android:text="@string/app_name"
-                android:textColor="@color/fg"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/batteryText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="@font/inter_medium"
-                android:includeFontPadding="false"
-                android:shadowColor="#40000000"
-                android:shadowDy="1"
-                android:shadowRadius="4"
-                android:textColor="@color/fg"
-                android:textSize="13sp" />
-
-        </LinearLayout>
-
         <androidx.constraintlayout.widget.Guideline
             android:id="@+id/clockGuide"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            app:layout_constraintGuide_percent="0.18" />
+            app:layout_constraintGuide_percent="0.16" />
 
         <TextView
             android:id="@+id/clockText"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="24dp"
-            android:layout_marginEnd="24dp"
+            android:layout_marginStart="26dp"
+            android:layout_marginEnd="26dp"
             android:fontFamily="@font/fredoka_bold"
             android:gravity="start"
             android:includeFontPadding="false"
@@ -86,14 +45,17 @@
             android:shadowRadius="8"
             android:textColor="#FFFFFFFF"
             android:textSize="96sp"
+            app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="@id/clockGuide" />
 
         <TextView
             android:id="@+id/dateText"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginStart="26dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="26dp"
             android:fontFamily="@font/fredoka_semibold"
             android:gravity="start"
             android:includeFontPadding="false"
@@ -103,7 +65,8 @@
             android:shadowRadius="4"
             android:textColor="#FFECEEF1"
             android:textSize="17sp"
-            app:layout_constraintStart_toStartOf="@id/clockText"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/clockText" />
 
         <LinearLayout

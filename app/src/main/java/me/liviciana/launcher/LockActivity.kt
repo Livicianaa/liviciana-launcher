@@ -5,14 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
-import android.graphics.Typeface
-import android.graphics.fonts.Font
-import android.graphics.fonts.FontFamily
-import android.graphics.fonts.FontStyle
 import android.media.MediaPlayer
-import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -60,7 +56,6 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
     private var defaultAssetCopying = false
     private var receiversRegistered = false
 
-    private var lastBatteryPercent = -1
     private var touchSlop = 0
     private var downX = 0f
     private var downY = 0f
@@ -78,17 +73,8 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,
                 Intent.ACTION_DATE_CHANGED -> updateClockAndDate()
-                Intent.ACTION_BATTERY_CHANGED -> {
-                    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-                    if (level >= 0 && scale > 0) {
-                        lastBatteryPercent = (level * 100) / scale
-                    }
-                    updateBattery()
-                }
                 Intent.ACTION_SCREEN_ON -> {
                     updateClockAndDate()
-                    updateBattery()
                     if (isActivityResumed && mediaPlayer == null) {
                         ensureVideoSurface()
                         startVideo()
@@ -131,13 +117,12 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
         ioExecutor = Executors.newSingleThreadExecutor()
         touchSlop = ViewConfiguration.get(this).scaledTouchSlop
 
-        applyImmersiveMode()
+        applySystemBars()
         setupInsets()
         setupTypography()
         setupBackPress()
         binding.videoTexture.surfaceTextureListener = this
         updateClockAndDate()
-        updateBattery()
     }
 
     override fun onStart() {
@@ -147,7 +132,6 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
             resetContentImmediate()
         }
         updateClockAndDate()
-        updateBattery()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -156,10 +140,8 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
         binding.root.removeCallbacks(unlockFallbackRunnable)
         isUnlocking = false
         awaitingSecureKeyguard = false
-        lastBatteryPercent = -1
         resetContentImmediate()
         updateClockAndDate()
-        updateBattery()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
     }
@@ -167,10 +149,9 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
-        applyImmersiveMode()
+        applySystemBars()
         registerReceivers()
         updateClockAndDate()
-        updateBattery()
 
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (awaitingSecureKeyguard) {
@@ -199,7 +180,6 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
         unregisterReceivers()
         releaseVideoResources()
         binding.videoTexture.surfaceTextureListener = null
-        lastBatteryPercent = -1
         if (!isFinishing && !isDestroyed && !awaitingSecureKeyguard) {
             if (isScreenInteractive()) {
                 finishAndRemoveTask()
@@ -214,7 +194,7 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            applyImmersiveMode()
+            applySystemBars()
         }
     }
 
@@ -311,33 +291,45 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
     }
 
-    private fun applyImmersiveMode() {
+    private fun applySystemBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val lp = window.attributes
             lp.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             window.attributes = lp
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.show(WindowInsetsCompat.Type.statusBars())
+        controller.hide(WindowInsetsCompat.Type.navigationBars())
         controller.isAppearanceLightStatusBars = false
         controller.isAppearanceLightNavigationBars = false
     }
 
     private fun setupInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
+            val statusIgnored = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            val topPad = maxOf(dp(16), cutout.top + dp(6))
+            val topInset = maxOf(statusBars.top, statusIgnored.top, cutout.top)
+            val leftInset = maxOf(statusBars.left, cutout.left)
+            val rightInset = maxOf(statusBars.right, cutout.right)
+            binding.contentContainer.setPadding(leftInset, topInset, rightInset, 0)
+
             val bottomPad = maxOf(dp(36), cutout.bottom + dp(20))
-            binding.topBar.setPadding(
-                dp(22) + cutout.left,
-                topPad,
-                dp(22) + cutout.right,
-                0
-            )
             val hintLp = binding.unlockHint.layoutParams as? ViewGroup.MarginLayoutParams
             if (hintLp != null && hintLp.bottomMargin != bottomPad) {
                 hintLp.bottomMargin = bottomPad
@@ -345,33 +337,15 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
             }
             insets
         }
+        ViewCompat.requestApplyInsets(binding.root)
     }
 
     private fun setupTypography() {
-        val topTypeface = loadInterSemiBold()
-        binding.brandText.typeface = topTypeface
-        binding.batteryText.typeface = topTypeface
         binding.clockText.typeface = Fonts.clock(this)
+        binding.clockText.includeFontPadding = false
         binding.dateText.typeface = Fonts.title(this)
+        binding.dateText.includeFontPadding = false
         binding.unlockLabel.typeface = Fonts.body(this)
-    }
-
-    private fun loadInterSemiBold(): Typeface {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                val font = Font.Builder(resources, R.font.inter)
-                    .setWeight(600)
-                    .setSlant(FontStyle.FONT_SLANT_UPRIGHT)
-                    .setFontVariationSettings("'wght' 600")
-                    .build()
-                return Typeface.CustomFallbackBuilder(FontFamily.Builder(font).build())
-                    .setSystemFallback("sans-serif")
-                    .setStyle(FontStyle(600, FontStyle.FONT_SLANT_UPRIGHT))
-                    .build()
-            } catch (_: Exception) {
-            }
-        }
-        return Fonts.body(this)
     }
 
     private fun setupBackPress() {
@@ -410,7 +384,7 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
                             awaitingSecureKeyguard = false
                             isUnlocking = false
                             resetContentPosition()
-                            applyImmersiveMode()
+                            applySystemBars()
                         }
                     }
 
@@ -668,34 +642,6 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
             }
     }
 
-    private fun updateBattery() {
-        val pct = readBatteryPercent()
-        binding.batteryText.text = if (pct in 0..100) "$pct%" else ""
-    }
-
-    private fun readBatteryPercent(): Int {
-        if (lastBatteryPercent in 0..100) return lastBatteryPercent
-        val bm = getSystemService(BATTERY_SERVICE) as? BatteryManager
-        val capacity = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        if (capacity in 0..100) {
-            lastBatteryPercent = capacity
-            return capacity
-        }
-        val sticky = ContextCompat.registerReceiver(
-            this,
-            null,
-            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-        if (level >= 0 && scale > 0) {
-            lastBatteryPercent = (level * 100) / scale
-            return lastBatteryPercent
-        }
-        return -1
-    }
-
     private fun registerReceivers() {
         if (receiversRegistered) return
         val filter = IntentFilter().apply {
@@ -703,7 +649,6 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_DATE_CHANGED)
-            addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)

@@ -23,4 +23,5 @@
     <string name="app_info">Uygulama bilgisi</string>
     <string name="uninstall">Kaldır</string>
     <string name="app_launch_error">Uygulama açılamadı</string>
+    <string name="shade_accessibility_description">Liviciana üst panel</string>
 </resources>

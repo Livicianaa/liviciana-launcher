@@ -69,6 +69,7 @@ class ControlCenterView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     var onClosed: (() -> Unit)? = null
+    var closeOnExternalActivity: Boolean = false
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -175,6 +176,16 @@ class ControlCenterView @JvmOverloads constructor(
         visibility = View.GONE
         isFocusable = true
         isFocusableInTouchMode = true
+        setOnKeyListener { _, keyCode, event ->
+            if (isShowing && keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    hide()
+                }
+                true
+            } else {
+                false
+            }
+        }
 
         setupTypographyAndArt()
         setupInsets()
@@ -334,6 +345,41 @@ class ControlCenterView @JvmOverloads constructor(
         startRefreshLoop()
     }
 
+    fun beginInteractiveOpen() {
+        show()
+        scrim.animate().cancel()
+        content.animate().cancel()
+        scrim.alpha = 0f
+        content.alpha = 0.35f
+        content.translationY = -interactiveDragTravel()
+    }
+
+    fun updateInteractiveOpen(dy: Float) {
+        if (!isShowing) return
+        val travel = interactiveDragTravel()
+        val progress = (dy.coerceAtLeast(0f) / travel).coerceIn(0f, 1f)
+        scrim.alpha = progress
+        content.translationY = -(1f - progress) * travel
+        content.alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f)
+    }
+
+    fun finishInteractiveOpen() {
+        if (!isShowing) return
+        requestFocus()
+        scrim.animate().cancel()
+        content.animate().cancel()
+        scrim.animate()
+            .alpha(1f)
+            .setDuration(SHOW_DURATION_MS)
+            .start()
+        content.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(SHOW_DURATION_MS)
+            .setInterpolator(DecelerateInterpolator(2f))
+            .start()
+    }
+
     fun hide() {
         if (!isShowing) return
         isShowing = false
@@ -371,17 +417,31 @@ class ControlCenterView @JvmOverloads constructor(
             .start()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (isShowing) {
+            ViewCompat.requestApplyInsets(this)
+            requestFocus()
+        }
+    }
+
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus && isShowing) {
+            requestFocus()
             refreshAllStates()
         }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isShowing && event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (event.action == KeyEvent.ACTION_UP) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                keyDispatcherState?.startTracking(event, this)
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                 hide()
+                return true
             }
             return true
         }
@@ -455,6 +515,8 @@ class ControlCenterView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        isShowing = false
+        swipingUp = false
         stopRefreshLoop()
         unregisterStateReceiver()
         unregisterTorchCallback()
@@ -1437,7 +1499,7 @@ class ControlCenterView @JvmOverloads constructor(
         return try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-            if (closeAfter) hide()
+            if (closeAfter || closeOnExternalActivity) hide()
             true
         } catch (_: Throwable) {
             false
@@ -1458,6 +1520,10 @@ class ControlCenterView @JvmOverloads constructor(
 
     private fun currentHeight(): Int {
         return height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+    }
+
+    private fun interactiveDragTravel(): Float {
+        return (currentHeight() * 0.35f).coerceIn(dp(200).toFloat(), dp(320).toFloat())
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

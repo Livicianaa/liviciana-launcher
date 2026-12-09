@@ -4,7 +4,7 @@
     android:id="@+id/ccScrim"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#B3000000"
+    android:background="#E60B0B0E"
     android:clickable="true"
     android:focusable="true">
 

@@ -3,7 +3,7 @@
     android:id="@+id/notifScrim"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#CC000000"
+    android:background="#EB0B0B0E"
     android:clickable="true"
     android:focusable="true">
 
