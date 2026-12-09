@@ -48,12 +48,19 @@ class ShadeOverlay(private val service: AccessibilityService) {
     private var gestureRejected = false
     private var velocityTracker: VelocityTracker? = null
     private var pendingDetachRunnable: Runnable? = null
+    private var systemPanelPassthrough = false
+    private var suppressAutoDismiss = false
+    private var clearSuppressRunnable: Runnable? = null
 
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> forceDetachActivePanel()
-                ACTION_CLOSE_SYSTEM_DIALOGS -> dismissActivePanel()
+                ACTION_CLOSE_SYSTEM_DIALOGS -> {
+                    if (!suppressAutoDismiss) {
+                        dismissActivePanel()
+                    }
+                }
             }
         }
     }
@@ -76,8 +83,26 @@ class ShadeOverlay(private val service: AccessibilityService) {
     fun onConfigurationChanged() {
         val strip = triggerStrip ?: return
         try {
-            windowManager.updateViewLayout(strip, createTriggerStripParams())
+            windowManager.updateViewLayout(strip, createTriggerStripParams(touchable = !systemPanelPassthrough))
         } catch (_: Throwable) {
+        }
+    }
+
+    fun setSystemPanelPassthrough(active: Boolean) {
+        if (systemPanelPassthrough == active) return
+        systemPanelPassthrough = active
+        cancelSuppressClear()
+        if (active) {
+            suppressAutoDismiss = true
+            applyOverlayWindowState()
+        } else {
+            applyOverlayWindowState()
+            val runnable = Runnable {
+                suppressAutoDismiss = false
+                clearSuppressRunnable = null
+            }
+            clearSuppressRunnable = runnable
+            mainHandler.postDelayed(runnable, SUPPRESS_DISMISS_GRACE_MS)
         }
     }
 
@@ -91,6 +116,9 @@ class ShadeOverlay(private val service: AccessibilityService) {
 
     fun destroy() {
         cancelPendingDetach()
+        cancelSuppressClear()
+        systemPanelPassthrough = false
+        suppressAutoDismiss = false
         recycleVelocityTracker()
         draggingPanel = false
         gestureRejected = false
@@ -111,7 +139,7 @@ class ShadeOverlay(private val service: AccessibilityService) {
         val panel = createPanel(type)
         val root = createOverlayRoot(panel)
         try {
-            windowManager.addView(root, createPanelParams(focusable = true))
+            windowManager.addView(root, createPanelParams(focusable = !systemPanelPassthrough))
         } catch (_: Throwable) {
             return
         }
@@ -123,9 +151,11 @@ class ShadeOverlay(private val service: AccessibilityService) {
             is ControlCenterView -> panel.show()
             is NotificationPanelView -> panel.show()
         }
-        root.post {
-            if (activeRoot === root) {
-                panel.requestFocus()
+        if (!systemPanelPassthrough) {
+            root.post {
+                if (activeRoot === root && !systemPanelPassthrough) {
+                    panel.requestFocus()
+                }
             }
         }
     }
@@ -224,16 +254,18 @@ class ShadeOverlay(private val service: AccessibilityService) {
         val panel = activePanel ?: return
         isClosingPanel = false
         try {
-            windowManager.updateViewLayout(root, createPanelParams(focusable = true))
+            windowManager.updateViewLayout(root, createPanelParams(focusable = !systemPanelPassthrough))
         } catch (_: Throwable) {
         }
         when (panel) {
             is ControlCenterView -> panel.finishInteractiveOpen()
             is NotificationPanelView -> panel.finishInteractiveOpen()
         }
-        root.post {
-            if (activeRoot === root) {
-                panel.requestFocus()
+        if (!systemPanelPassthrough) {
+            root.post {
+                if (activeRoot === root && !systemPanelPassthrough) {
+                    panel.requestFocus()
+                }
             }
         }
     }
@@ -264,7 +296,9 @@ class ShadeOverlay(private val service: AccessibilityService) {
 
     private fun createOverlayRoot(panel: FrameLayout): FrameLayout {
         return OverlayRootLayout(themedContext) {
-            dismissActivePanel()
+            if (!systemPanelPassthrough) {
+                dismissActivePanel()
+            }
         }.apply {
             addView(
                 panel,
@@ -316,14 +350,51 @@ class ShadeOverlay(private val service: AccessibilityService) {
         pendingDetachRunnable = null
     }
 
-    private fun createTriggerStripParams(): WindowManager.LayoutParams {
+    private fun cancelSuppressClear() {
+        clearSuppressRunnable?.let { mainHandler.removeCallbacks(it) }
+        clearSuppressRunnable = null
+    }
+
+    private fun applyOverlayWindowState() {
+        triggerStrip?.let { strip ->
+            try {
+                windowManager.updateViewLayout(
+                    strip,
+                    createTriggerStripParams(touchable = !systemPanelPassthrough)
+                )
+            } catch (_: Throwable) {
+            }
+        }
+        val root = activeRoot ?: return
+        val panel = activePanel ?: return
+        if (isClosingPanel) return
+        try {
+            windowManager.updateViewLayout(root, createPanelParams(focusable = !systemPanelPassthrough))
+        } catch (_: Throwable) {
+        }
+        if (!systemPanelPassthrough) {
+            root.post {
+                if (activeRoot === root && !systemPanelPassthrough && !isClosingPanel) {
+                    panel.requestFocus()
+                }
+            }
+        }
+    }
+
+    private fun createTriggerStripParams(touchable: Boolean = true): WindowManager.LayoutParams {
+        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        val flags = if (touchable) {
+            baseFlags
+        } else {
+            baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
         return WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             getStatusBarHeight(),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            flags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -482,6 +553,7 @@ class ShadeOverlay(private val service: AccessibilityService) {
         private const val OPEN_THRESHOLD_RATIO = 0.25f
         private const val OPEN_FLING_DP_PER_SEC = 400
         private const val HIDE_FALLBACK_MS = 400L
+        private const val SUPPRESS_DISMISS_GRACE_MS = 300L
         private const val ACTION_CLOSE_SYSTEM_DIALOGS = "android.intent.action.CLOSE_SYSTEM_DIALOGS"
     }
 }

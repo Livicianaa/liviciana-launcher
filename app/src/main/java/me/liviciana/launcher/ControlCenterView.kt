@@ -123,6 +123,12 @@ class ControlCenterView @JvmOverloads constructor(
     private var stateReceiverRegistered = false
     private var sessionListenerRegistered = false
     private var activeMediaController: MediaController? = null
+    private var pendingTileButton: ImageButton? = null
+    private val delayedConnectivityRefresh = Runnable {
+        if (isShowing && isAttachedToWindow) {
+            refreshConnectivity()
+        }
+    }
 
     private var maxBrightness = resolveMaxBrightness()
     private var lastWrittenBrightness = -1
@@ -178,6 +184,9 @@ class ControlCenterView @JvmOverloads constructor(
         isFocusableInTouchMode = true
         setOnKeyListener { _, keyCode, event ->
             if (isShowing && keyCode == KeyEvent.KEYCODE_BACK) {
+                if (isTileToggleBusy()) {
+                    return@setOnKeyListener true
+                }
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                     hide()
                 }
@@ -385,6 +394,7 @@ class ControlCenterView @JvmOverloads constructor(
         isShowing = false
         swipingUp = false
         recycleVelocityTracker()
+        clearPendingTileVisual()
         stopRefreshLoop()
         unregisterStateReceiver()
         unregisterTorchCallback()
@@ -435,6 +445,9 @@ class ControlCenterView @JvmOverloads constructor(
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isShowing && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (isTileToggleBusy()) {
+                return true
+            }
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 keyDispatcherState?.startTracking(event, this)
                 return true
@@ -517,6 +530,7 @@ class ControlCenterView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         isShowing = false
         swipingUp = false
+        clearPendingTileVisual()
         stopRefreshLoop()
         unregisterStateReceiver()
         unregisterTorchCallback()
@@ -609,13 +623,13 @@ class ControlCenterView @JvmOverloads constructor(
     }
 
     private fun setupClicks() {
-        scrim.setOnClickListener { hide() }
-        grid.setOnClickListener { hide() }
+        scrim.setOnClickListener { if (!isTileToggleBusy()) hide() }
+        grid.setOnClickListener { if (!isTileToggleBusy()) hide() }
 
-        setInteractiveClick(btnAirplane) { openAirplaneSettings() }
+        setInteractiveClick(btnAirplane) { toggleAirplaneMode() }
         setInteractiveLongClick(btnAirplane) { openAirplaneSettings() }
 
-        setInteractiveClick(btnMobileData) { openMobileDataPanel() }
+        setInteractiveClick(btnMobileData) { toggleMobileData() }
         setInteractiveLongClick(btnMobileData) { openMobileDataPanel() }
 
         setInteractiveClick(btnWifi) { toggleWifi() }
@@ -675,6 +689,7 @@ class ControlCenterView @JvmOverloads constructor(
     @SuppressLint("ClickableViewAccessibility")
     private fun attachPressScale(view: View) {
         view.setOnTouchListener { v, event ->
+            if (pendingTileButton === v) return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.animate().cancel()
@@ -1007,6 +1022,85 @@ class ControlCenterView @JvmOverloads constructor(
         }
     }
 
+    private fun isTileToggleBusy(): Boolean {
+        return pendingTileButton != null || ShadeAccessibilityService.isTileToggleInProgress()
+    }
+
+    private fun clearPendingTileVisual() {
+        uiHandler.removeCallbacks(delayedConnectivityRefresh)
+        pendingTileButton = null
+        resetTileButtonVisual(btnAirplane)
+        resetTileButtonVisual(btnMobileData)
+    }
+
+    private fun resetTileButtonVisual(button: ImageButton) {
+        button.animate().cancel()
+        button.alpha = 1f
+        button.scaleX = 1f
+        button.scaleY = 1f
+    }
+
+    private fun toggleAirplaneMode() {
+        toggleSystemTileOrFallback(
+            ShadeAccessibilityService.Tile.AIRPLANE,
+            btnAirplane
+        ) {
+            openAirplaneSettings()
+        }
+    }
+
+    private fun toggleMobileData() {
+        toggleSystemTileOrFallback(
+            ShadeAccessibilityService.Tile.MOBILE_DATA,
+            btnMobileData
+        ) {
+            openMobileDataPanel()
+        }
+    }
+
+    private fun toggleSystemTileOrFallback(
+        tile: ShadeAccessibilityService.Tile,
+        button: ImageButton,
+        fallback: () -> Unit
+    ) {
+        if (isTileToggleBusy()) return
+        if (ShadeAccessibilityService.instance == null) {
+            fallback()
+            return
+        }
+        pendingTileButton = button
+        button.animate().cancel()
+        button.animate()
+            .alpha(TILE_BUSY_ALPHA)
+            .scaleX(TILE_BUSY_SCALE)
+            .scaleY(TILE_BUSY_SCALE)
+            .setDuration(PRESS_ANIM_MS)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+        ShadeAccessibilityService.toggleSystemTile(tile) { success ->
+            if (pendingTileButton === button) {
+                pendingTileButton = null
+            }
+            button.animate().cancel()
+            button.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(PRESS_ANIM_MS)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+            if (!isShowing || !isAttachedToWindow) return@toggleSystemTile
+            refreshConnectivity()
+            if (success) {
+                uiHandler.removeCallbacks(delayedConnectivityRefresh)
+                uiHandler.postDelayed(delayedConnectivityRefresh, TILE_POST_REFRESH_MS)
+                uiHandler.postDelayed(delayedConnectivityRefresh, TILE_LATE_REFRESH_MS)
+            } else {
+                fallback()
+            }
+        }
+    }
+
     private fun openAirplaneSettings() {
         if (!launchIntent(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS), closeAfter = false)) {
             launchIntent(Intent(Settings.ACTION_WIRELESS_SETTINGS), closeAfter = false)
@@ -1027,6 +1121,19 @@ class ControlCenterView @JvmOverloads constructor(
     }
 
     private fun isMobileDataEnabled(): Boolean {
+        val subId = try {
+            android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+        } catch (_: Throwable) {
+            -1
+        }
+        if (subId >= 0) {
+            val perSub = try {
+                Settings.Global.getInt(context.contentResolver, "mobile_data$subId", -1)
+            } catch (_: Throwable) {
+                -1
+            }
+            if (perSub == 0 || perSub == 1) return perSub == 1
+        }
         val keys = arrayOf("mobile_data", "mobile_data0", "mobile_data1")
         for (key in keys) {
             val state = try {
@@ -1535,6 +1642,10 @@ class ControlCenterView @JvmOverloads constructor(
         private const val SLIDER_SETTLE_MS = 500L
         private const val PRESS_SCALE = 0.92f
         private const val PRESS_ANIM_MS = 120L
+        private const val TILE_BUSY_ALPHA = 0.6f
+        private const val TILE_BUSY_SCALE = 0.95f
+        private const val TILE_POST_REFRESH_MS = 250L
+        private const val TILE_LATE_REFRESH_MS = 650L
         private const val CLOSE_DRAG_RATIO = 0.30f
         private const val ACTION_CONNECTIVITY_CHANGE = "android.net.conn.CONNECTIVITY_CHANGE"
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
