@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var draggingHorizontally = false
     private var draggingGlanceOpen = false
     private var gestureStartedInOverlay = false
+    private var statusBarHiddenForOverlay = false
     private var draggingControlCenterOpen = false
     private var swipeHandled = false
     private var drawerDownAtTop = true
@@ -301,9 +302,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (ev.rawY < resources.displayMetrics.density * 32f) {
-                        suppressTransientStatusBar()
-                    }
                     draggingVertically = false
                     draggingHorizontally = false
                     draggingGlanceOpen = false
@@ -473,22 +471,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             isAppearanceLightNavigationBars = false
             systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.statusBars())
+            if (statusBarHiddenForOverlay) {
+                hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                show(WindowInsetsCompat.Type.statusBars())
+            }
             show(WindowInsetsCompat.Type.navigationBars())
         }
-    }
-
-    private val restoreCustomStatusBar = Runnable {
-        if (lastSystemStatusBarVisible != true) {
-            binding.statusBar.animate().alpha(1f).setDuration(STATUS_BAR_FADE_MS).start()
-        }
-    }
-
-    private fun suppressTransientStatusBar() {
-        binding.statusBar.removeCallbacks(restoreCustomStatusBar)
-        binding.statusBar.animate().cancel()
-        binding.statusBar.alpha = 0f
-        binding.statusBar.postDelayed(restoreCustomStatusBar, 3200L)
     }
 
     private fun setupEdgeToEdge() {
@@ -527,6 +516,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 }
             }
 
+            binding.statusBar.visibility = View.GONE
             binding.statusBar.minimumHeight = effectiveTop
             binding.statusBar.setPadding(startPad, statusTopPad, endPad, dp(4))
 
@@ -1365,6 +1355,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun setHomeContentHidden(hidden: Boolean) {
+        statusBarHiddenForOverlay = hidden
+        applySystemBarsVisibility()
         val home = binding.home.root
         home.animate().cancel()
         home.animate().alpha(if (hidden) 0f else 1f).setDuration(180).start()
@@ -1568,7 +1560,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     companion object {
         private const val APPWIDGET_HOST_ID = 1024
         private const val DEFAULT_WALLPAPER_FILE = "home_default.mp4"
-        private const val TOP_SWIPE_ZONE_RATIO = 0.12f
+        private const val TOP_SWIPE_ZONE_RATIO = 0.28f
         private const val CONTROL_CENTER_OPEN_MS = 200L
         private const val STATUS_BAR_FADE_MS = 150L
         private const val MENU_REMOVE_HOME = 1
