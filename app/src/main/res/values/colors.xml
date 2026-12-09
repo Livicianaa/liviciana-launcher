@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fg">#FFF5F6F8</color>
+    <color name="muted">#FF9AA0AA</color>
+    <color name="chip">#FFC9CDD4</color>
+    <color name="accent">#FFF1A9C4</color>
+    <color name="accent2">#FFF3DD8E</color>
+    <color name="bg">#FF07080A</color>
+    <color name="scrim">#B3000000</color>
+    <color name="ios_blue">#FF0A84FF</color>
+    <color name="ios_green">#FF30D158</color>
+    <color name="transparent">#00000000</color>
+</resources>
