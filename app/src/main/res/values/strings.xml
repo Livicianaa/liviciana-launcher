@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Liviciana</string>
     <string name="settings">Ayarlar</string>
-    <string name="search_hint">Uygulama ara…</string>
+    <string name="search_hint">Uygulama ara...</string>
     <string name="add_widget">Widget ekle</string>
     <string name="choose_wallpaper">Duvar kağıdı seç</string>
     <string name="all_apps">Tüm Uygulamalar</string>
@@ -12,12 +12,15 @@
     <string name="home_video_updated">Ana ekran videosu güncellendi</string>
     <string name="home_video_error">Video kopyalanamadı</string>
     <string name="favorites_updated">Favoriler güncellendi</string>
-    <string name="favorite_added">Favorilere eklendi</string>
-    <string name="favorite_removed">Favorilerden çıkarıldı</string>
-    <string name="favorite_already">Zaten favorilerde</string>
+    <string name="favorite_added">Ana ekrana eklendi</string>
+    <string name="favorite_removed">Ana ekrandan kaldırıldı</string>
+    <string name="favorite_already">Zaten ana ekranda</string>
     <string name="max_favorites">En fazla 6 favori seçilebilir</string>
-    <string name="add_favorite">Favoriye ekle</string>
-    <string name="remove_favorite">Favoriden çıkar</string>
+    <string name="add_favorite">Ana ekrana ekle</string>
+    <string name="remove_favorite">Ana ekrandan kaldır</string>
+    <string name="move_up">Yukarı taşı</string>
+    <string name="move_down">Aşağı taşı</string>
     <string name="app_info">Uygulama bilgisi</string>
+    <string name="uninstall">Kaldır</string>
     <string name="app_launch_error">Uygulama açılamadı</string>
 </resources>

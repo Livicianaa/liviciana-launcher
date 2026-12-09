@@ -49,6 +49,28 @@ class Prefs(context: Context) {
         return removed
     }
 
+    fun moveFavoriteUp(pkg: String, visibleOrder: List<String>? = null): Boolean {
+        val current = (visibleOrder ?: getFavorites()).toMutableList()
+        val idx = current.indexOf(pkg)
+        if (idx <= 0) return false
+        val prev = current[idx - 1]
+        current[idx - 1] = current[idx]
+        current[idx] = prev
+        setFavorites(current)
+        return true
+    }
+
+    fun moveFavoriteDown(pkg: String, visibleOrder: List<String>? = null): Boolean {
+        val current = (visibleOrder ?: getFavorites()).toMutableList()
+        val idx = current.indexOf(pkg)
+        if (idx < 0 || idx >= current.lastIndex) return false
+        val next = current[idx + 1]
+        current[idx + 1] = current[idx]
+        current[idx] = next
+        setFavorites(current)
+        return true
+    }
+
     fun setHomeVideoPath(path: String?) {
         val editor = sp.edit()
         if (path.isNullOrBlank()) {

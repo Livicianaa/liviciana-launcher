@@ -6,39 +6,50 @@
     android:focusable="true"
     android:longClickable="true"
     android:orientation="vertical"
-    android:paddingStart="20dp"
-    android:paddingEnd="20dp">
+    android:paddingStart="22dp"
+    android:paddingEnd="22dp">
 
     <TextView
         android:id="@+id/clock"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:fontFamily="sans-serif-thin"
+        android:fontFamily="@font/fredoka_bold"
         android:gravity="start"
         android:includeFontPadding="false"
-        android:letterSpacing="-0.03"
+        android:letterSpacing="0.01"
+        android:maxLines="1"
         android:textColor="@color/fg"
-        android:textSize="80sp" />
+        android:textSize="88sp" />
 
     <TextView
         android:id="@+id/date"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="8dp"
+        android:fontFamily="@font/fredoka_semibold"
         android:gravity="start"
-        android:textColor="@color/muted"
-        android:textSize="14sp" />
+        android:includeFontPadding="false"
+        android:textColor="@color/date_fg"
+        android:textSize="15sp" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/favorites"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="28dp"
+        android:nestedScrollingEnabled="false"
+        android:overScrollMode="never" />
 
     <Space
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/favorites"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:nestedScrollingEnabled="false"
-        android:overScrollMode="never" />
+    <View
+        android:id="@+id/homeIndicator"
+        android:layout_width="108dp"
+        android:layout_height="5dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="10dp" />
 
 </LinearLayout>

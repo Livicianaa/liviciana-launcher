@@ -1,27 +1,40 @@
 package me.liviciana.launcher
 
 import android.annotation.SuppressLint
+import android.appwidget.AppWidgetHost
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.os.BatteryManager
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -47,9 +60,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var drawerAdapter: DrawerAdapter
     private lateinit var homeGestureDetector: GestureDetector
     private lateinit var ioExecutor: ExecutorService
+    private lateinit var appWidgetHost: AppWidgetHost
+    private lateinit var glanceView: GlanceView
+    private lateinit var controlCenterView: ControlCenterView
 
-    private val trLocale = Locale("tr")
-    private val clockFormat = SimpleDateFormat("HHmm", trLocale)
+    private val trLocale = Locale("tr", "TR")
+    private val clockFormat = SimpleDateFormat("HH:mm", trLocale)
     private val dateFormat = SimpleDateFormat("EEEE, d MMMM", trLocale)
 
     private var mediaPlayer: MediaPlayer? = null
@@ -71,15 +87,29 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var downX = 0f
     private var downY = 0f
     private var draggingVertically = false
+    private var draggingHorizontally = false
     private var swipeHandled = false
     private var drawerDownAtTop = true
     private var drawerDownInHeader = false
+    private var drawerDownInIndex = false
+
+    private var lastBatteryPercent = -1
+    private var indexLetters: List<String> = emptyList()
+    private var indexPositions: Map<String, Int> = emptyMap()
+    private var activeIndexPos = -1
 
     private var timeReceiverRegistered = false
     private var packageReceiverRegistered = false
 
     private val timeAndBatteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                if (level >= 0 && scale > 0) {
+                    lastBatteryPercent = (level * 100) / scale
+                }
+            }
             updateClockAndDate()
         }
     }
@@ -106,8 +136,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         minFlingVelocity = (120f * density).toInt()
 
         setupEdgeToEdge()
+        setupTypographyAndDecor()
         setupLists()
         setupDrawer()
+        setupOverlays()
         setupGestures()
         setupBackPress()
         setupVideo()
@@ -117,8 +149,22 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         updateClockAndDate()
     }
 
+    override fun onStart() {
+        super.onStart()
+        try {
+            appWidgetHost.startListening()
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        if (controlCenterView.visibility == View.VISIBLE) {
+            controlCenterView.hide()
+        }
+        if (glanceView.visibility == View.VISIBLE) {
+            glanceView.hide()
+        }
         if (isDrawerOpen) {
             closeDrawer(animate = false)
         }
@@ -149,9 +195,24 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun onPause() {
         isActivityResumed = false
+        lastBatteryPercent = -1
         unregisterTimeReceiver()
         pauseVideo()
         super.onPause()
+    }
+
+    override fun onStop() {
+        try {
+            appWidgetHost.stopListening()
+        } catch (_: Exception) {
+        }
+        super.onStop()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        glanceView.onWidgetPicked(requestCode, resultCode, data)
     }
 
     override fun onDestroy() {
@@ -164,11 +225,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (isOverlayOpen()) {
+            draggingVertically = false
+            draggingHorizontally = false
+            return super.dispatchTouchEvent(ev)
+        }
         if (!isDrawerOpen) {
             homeGestureDetector.onTouchEvent(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     draggingVertically = false
+                    draggingHorizontally = false
                     swipeHandled = false
                     downX = ev.x
                     downY = ev.y
@@ -176,26 +243,38 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.x - downX
                     val dy = ev.y - downY
-                    if (!draggingVertically && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
-                        draggingVertically = true
-                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
-                        super.dispatchTouchEvent(cancel)
-                        cancel.recycle()
-                        return true
-                    }
-                    if (draggingVertically) return true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (ev.actionMasked == MotionEvent.ACTION_UP && draggingVertically && !swipeHandled) {
-                        val dx = ev.x - downX
-                        val dy = ev.y - downY
-                        if (abs(dy) > swipeThresholdPx && abs(dy) > abs(dx)) {
-                            swipeHandled = true
-                            if (dy < 0) openDrawer() else expandNotifications()
+                    if (!draggingVertically && !draggingHorizontally) {
+                        if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
+                            draggingVertically = true
+                            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                            super.dispatchTouchEvent(cancel)
+                            cancel.recycle()
+                            return true
+                        } else if (abs(dx) > touchSlop && abs(dx) > abs(dy)) {
+                            draggingHorizontally = true
+                            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                            super.dispatchTouchEvent(cancel)
+                            cancel.recycle()
+                            return true
                         }
                     }
-                    if (draggingVertically) {
+                    if (draggingVertically || draggingHorizontally) return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (ev.actionMasked == MotionEvent.ACTION_UP && !swipeHandled) {
+                        val dx = ev.x - downX
+                        val dy = ev.y - downY
+                        if (draggingVertically && abs(dy) > swipeThresholdPx && abs(dy) > abs(dx)) {
+                            swipeHandled = true
+                            if (dy < 0) openDrawer() else handleSwipeDown(downX, downY)
+                        } else if (draggingHorizontally && abs(dx) > swipeThresholdPx && abs(dx) > abs(dy)) {
+                            swipeHandled = true
+                            openGlance()
+                        }
+                    }
+                    if (draggingVertically || draggingHorizontally) {
                         draggingVertically = false
+                        draggingHorizontally = false
                         return true
                     }
                 }
@@ -206,6 +285,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     draggingVertically = false
                     downX = ev.x
                     downY = ev.y
+                    drawerDownInIndex = isPointInView(binding.drawer.alphabetIndex, ev.rawX, ev.rawY)
                     drawerDownAtTop = !binding.drawer.drawerList.canScrollVertically(-1)
                     val listLocation = IntArray(2)
                     binding.drawer.drawerList.getLocationInWindow(listLocation)
@@ -214,7 +294,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.x - downX
                     val dy = ev.y - downY
-                    if (!draggingVertically && (drawerDownAtTop || drawerDownInHeader) &&
+                    if (!drawerDownInIndex && !draggingVertically && (drawerDownAtTop || drawerDownInHeader) &&
                         dy > touchSlop && abs(dy) > abs(dx)
                     ) {
                         draggingVertically = true
@@ -226,6 +306,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     if (draggingVertically) return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    drawerDownInIndex = false
                     if (draggingVertically) {
                         if (ev.actionMasked == MotionEvent.ACTION_UP) {
                             val dx = ev.x - downX
@@ -255,36 +336,57 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             binding.home.root.setPadding(
-                dp(20),
-                sys.top + dp(16),
-                dp(20),
-                sys.bottom + dp(16)
+                dp(22),
+                sys.top + dp(44),
+                dp(22),
+                sys.bottom + dp(14)
             )
-            binding.drawer.root.setPadding(
-                dp(20),
+            binding.drawer.drawerContent.setPadding(
+                0,
                 sys.top + dp(12),
-                dp(20),
+                0,
                 0
             )
             binding.drawer.drawerList.setPadding(
+                dp(20),
                 0,
-                0,
-                0,
-                maxOf(sys.bottom, ime.bottom) + dp(12)
+                dp(32),
+                maxOf(sys.bottom, ime.bottom) + dp(16)
             )
+            val indexLp = binding.drawer.alphabetIndex.layoutParams as? ViewGroup.MarginLayoutParams
+            if (indexLp != null) {
+                indexLp.topMargin = sys.top + dp(68)
+                indexLp.bottomMargin = maxOf(sys.bottom, ime.bottom) + dp(16)
+                binding.drawer.alphabetIndex.layoutParams = indexLp
+            }
             insets
         }
+    }
+
+    private fun setupTypographyAndDecor() {
+        binding.home.clock.typeface = Fonts.clock(this)
+        binding.home.date.typeface = Fonts.title(this)
+        binding.drawer.search.typeface = Fonts.body(this)
+
+        binding.home.homeIndicator.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(3).toFloat()
+            setColor(ContextCompat.getColor(this@MainActivity, R.color.home_indicator))
+        }
+
+        binding.drawer.searchBox.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(18).toFloat()
+            setColor(ContextCompat.getColor(this@MainActivity, R.color.search_bg))
+        }
+
+        binding.drawer.searchIcon.setImageDrawable(createSearchIconDrawable())
     }
 
     private fun setupLists() {
         favoritesAdapter = AppsAdapter(
             onClick = { pkg -> launchPackage(pkg) },
-            onLongClick = { pkg ->
-                if (prefs.removeFavorite(pkg)) {
-                    Toast.makeText(this, R.string.favorite_removed, Toast.LENGTH_SHORT).show()
-                    refreshFavoritesFromApps(appRepository.getAllApps())
-                }
-            }
+            onLongClick = { pkg, anchor -> showHomeAppMenu(pkg, anchor) }
         )
         binding.home.favorites.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
@@ -300,7 +402,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     closeDrawer(animate = false)
                 }
             },
-            onLongClick = { pkg -> showDrawerAppOptions(pkg) }
+            onLongClick = { pkg, anchor -> showDrawerAppMenu(pkg, anchor) }
         )
         binding.drawer.drawerList.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
@@ -309,11 +411,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun setupDrawer() {
         binding.drawer.search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 drawerAdapter.filter(s?.toString().orEmpty())
+                rebuildAlphabetIndex()
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -332,6 +436,82 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 false
             }
         }
+        binding.drawer.alphabetIndex.setOnTouchListener { view, event ->
+            if (indexLetters.isEmpty()) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    hideKeyboard()
+                    val usableHeight = (view.height - view.paddingTop - view.paddingBottom).coerceAtLeast(1)
+                    val relY = (event.y - view.paddingTop).coerceIn(0f, usableHeight.toFloat())
+                    val idx = ((relY / usableHeight) * indexLetters.size)
+                        .toInt()
+                        .coerceIn(0, indexLetters.lastIndex)
+                    if (idx != activeIndexPos) {
+                        activeIndexPos = idx
+                        updateIndexHighlight(idx)
+                        val targetPos = indexPositions[indexLetters[idx]]
+                        if (targetPos != null) {
+                            val lm = binding.drawer.drawerList.layoutManager as? LinearLayoutManager
+                            lm?.scrollToPositionWithOffset(targetPos, 0)
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    activeIndexPos = -1
+                    updateIndexHighlight(-1)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun rebuildAlphabetIndex() {
+        val sectionMap = drawerAdapter.getSectionMap()
+        indexPositions = sectionMap
+        indexLetters = sectionMap.keys.toList()
+        activeIndexPos = -1
+
+        val container = binding.drawer.alphabetIndex
+        container.removeAllViews()
+        if (indexLetters.isEmpty()) {
+            container.visibility = View.GONE
+            return
+        }
+        container.visibility = View.VISIBLE
+
+        val letterTypeface = Fonts.body(this)
+        val normalColor = ContextCompat.getColor(this, R.color.index_letter)
+        val verticalPad = dp(1)
+
+        for (letter in indexLetters) {
+            val tv = TextView(this).apply {
+                text = letter
+                typeface = letterTypeface
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                setTextColor(normalColor)
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                setPadding(0, verticalPad, 0, verticalPad)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            container.addView(tv)
+        }
+    }
+
+    private fun updateIndexHighlight(activeIdx: Int) {
+        val container = binding.drawer.alphabetIndex
+        val activeColor = ContextCompat.getColor(this, R.color.fg)
+        val normalColor = ContextCompat.getColor(this, R.color.index_letter)
+        for (i in 0 until container.childCount) {
+            val tv = container.getChildAt(i) as? TextView ?: continue
+            tv.setTextColor(if (i == activeIdx) activeColor else normalColor)
+        }
     }
 
     private fun setupGestures() {
@@ -346,12 +526,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     velocityX: Float,
                     velocityY: Float
                 ): Boolean {
-                    if (isDrawerOpen || swipeHandled || e1 == null) return false
+                    if (isDrawerOpen || isOverlayOpen() || swipeHandled || e1 == null) return false
                     val dy = e2.y - e1.y
                     val dx = e2.x - e1.x
                     if (abs(dy) > abs(dx) && (abs(dy) > swipeThresholdPx || abs(velocityY) > minFlingVelocity)) {
                         swipeHandled = true
-                        if (dy < 0) openDrawer() else expandNotifications()
+                        if (dy < 0) openDrawer() else handleSwipeDown(e1.x, e1.y)
+                        return true
+                    }
+                    if (abs(dx) > abs(dy) && (abs(dx) > swipeThresholdPx || abs(velocityX) > minFlingVelocity)) {
+                        swipeHandled = true
+                        openGlance()
                         return true
                     }
                     return false
@@ -360,7 +545,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         )
 
         binding.home.root.setOnLongClickListener {
-            if (!isDrawerOpen && !draggingVertically) {
+            if (!isDrawerOpen && !isOverlayOpen() && !draggingVertically && !draggingHorizontally) {
                 startActivity(Intent(this, SettingsActivity::class.java))
                 true
             } else {
@@ -369,13 +554,56 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun handleSwipeDown(startX: Float, startY: Float) {
+        val screenWidth = binding.root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val screenHeight = binding.root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        if (startY <= screenHeight * 0.15f) {
+            if (startX < screenWidth / 2f) {
+                openNotifications()
+            } else {
+                openControlCenter()
+            }
+        }
+    }
+
+    private fun setupOverlays() {
+        val fullParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        appWidgetHost = AppWidgetHost(this, APPWIDGET_HOST_ID)
+        glanceView = GlanceView(this, appWidgetHost).apply {
+            visibility = View.GONE
+            onClosed = { setHomeContentHidden(false) }
+        }
+        binding.root.addView(glanceView, fullParams)
+
+        controlCenterView = ControlCenterView(this).apply {
+            visibility = View.GONE
+            onClosed = { setHomeContentHidden(false) }
+        }
+        binding.root.addView(
+            controlCenterView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
+    private fun isOverlayOpen(): Boolean {
+        return controlCenterView.visibility == View.VISIBLE || glanceView.visibility == View.VISIBLE
+    }
+
     private fun setupBackPress() {
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (isDrawerOpen) {
-                        closeDrawer()
+                    when {
+                        controlCenterView.visibility == View.VISIBLE -> controlCenterView.hide()
+                        glanceView.visibility == View.VISIBLE -> glanceView.hide()
+                        isDrawerOpen -> closeDrawer()
                     }
                 }
             }
@@ -553,12 +781,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun openDrawer() {
         if (isDrawerOpen) return
         isDrawerOpen = true
+        setHomeContentHidden(true)
         pauseVideo()
 
         val drawerView = binding.drawer.root
         drawerView.animate().cancel()
         binding.drawer.search.setText("")
         drawerAdapter.filter("")
+        rebuildAlphabetIndex()
         binding.drawer.drawerList.scrollToPosition(0)
 
         val startOffset = (if (drawerView.height > 0) drawerView.height else resources.displayMetrics.heightPixels).toFloat()
@@ -576,6 +806,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun closeDrawer(animate: Boolean = true) {
         if (!isDrawerOpen) return
         isDrawerOpen = false
+        setHomeContentHidden(false)
         hideKeyboard()
         binding.drawer.search.clearFocus()
 
@@ -630,8 +861,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private fun applyLoadedApps(apps: List<AppInfo>, autoSeed: Boolean) {
         drawerAdapter.setApps(apps)
+        rebuildAlphabetIndex()
         if (autoSeed && !prefs.hasFavoritesInitialized() && prefs.getFavorites().isEmpty() && apps.isNotEmpty()) {
-            prefs.setFavorites(apps.take(Prefs.MAX_FAVORITES).map { it.packageName })
+            val defaults = appRepository.getDefaultFavorites(apps)
+            if (defaults.isNotEmpty()) {
+                prefs.setFavorites(defaults)
+            } else {
+                prefs.setFavorites(apps.take(Prefs.MAX_FAVORITES).map { it.packageName })
+            }
         }
         refreshFavoritesFromApps(apps)
     }
@@ -648,60 +885,152 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun showDrawerAppOptions(pkg: String) {
-        val app = appRepository.getAllApps().firstOrNull { it.packageName == pkg } ?: return
+    private fun showHomeAppMenu(pkg: String, anchor: View) {
+        val visibleOrder = favoritesAdapter.getPackages()
+        val idx = visibleOrder.indexOf(pkg)
+        val popup = PopupMenu(this, anchor, Gravity.START)
+        popup.menu.add(0, MENU_REMOVE_HOME, 0, R.string.remove_favorite)
+        popup.menu.add(0, MENU_MOVE_UP, 1, R.string.move_up).isEnabled = idx > 0
+        popup.menu.add(0, MENU_MOVE_DOWN, 2, R.string.move_down).isEnabled = idx in 0 until visibleOrder.lastIndex
+        popup.menu.add(0, MENU_APP_INFO, 3, R.string.app_info)
+        popup.menu.add(0, MENU_UNINSTALL, 4, R.string.uninstall)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                MENU_REMOVE_HOME -> {
+                    if (prefs.removeFavorite(pkg)) {
+                        Toast.makeText(this, R.string.favorite_removed, Toast.LENGTH_SHORT).show()
+                        refreshFavoritesFromApps(appRepository.getAllApps())
+                    }
+                    true
+                }
+                MENU_MOVE_UP -> {
+                    if (prefs.moveFavoriteUp(pkg, visibleOrder)) {
+                        refreshFavoritesFromApps(appRepository.getAllApps())
+                    }
+                    true
+                }
+                MENU_MOVE_DOWN -> {
+                    if (prefs.moveFavoriteDown(pkg, visibleOrder)) {
+                        refreshFavoritesFromApps(appRepository.getAllApps())
+                    }
+                    true
+                }
+                MENU_APP_INFO -> {
+                    appRepository.openAppInfo(pkg)
+                    true
+                }
+                MENU_UNINSTALL -> {
+                    appRepository.uninstallApp(pkg)
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
+    }
+
+    private fun showDrawerAppMenu(pkg: String, anchor: View) {
         val isFav = prefs.getFavorites().contains(pkg)
-        val firstOption = if (isFav) getString(R.string.remove_favorite) else getString(R.string.add_favorite)
-        val options = arrayOf(firstOption, getString(R.string.app_info))
-        AlertDialog.Builder(this)
-            .setTitle(app.label)
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> {
-                        if (isFav) {
-                            if (prefs.removeFavorite(pkg)) {
-                                Toast.makeText(this, R.string.favorite_removed, Toast.LENGTH_SHORT).show()
-                                refreshFavoritesFromApps(appRepository.getAllApps())
-                            }
+        val popup = PopupMenu(this, anchor, Gravity.START)
+        popup.menu.add(
+            0,
+            MENU_TOGGLE_HOME,
+            0,
+            if (isFav) R.string.remove_favorite else R.string.add_favorite
+        )
+        popup.menu.add(0, MENU_APP_INFO, 1, R.string.app_info)
+        popup.menu.add(0, MENU_UNINSTALL, 2, R.string.uninstall)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                MENU_TOGGLE_HOME -> {
+                    if (isFav) {
+                        if (prefs.removeFavorite(pkg)) {
+                            Toast.makeText(this, R.string.favorite_removed, Toast.LENGTH_SHORT).show()
+                            refreshFavoritesFromApps(appRepository.getAllApps())
+                        }
+                    } else {
+                        if (prefs.addFavorite(pkg)) {
+                            Toast.makeText(this, R.string.favorite_added, Toast.LENGTH_SHORT).show()
+                            refreshFavoritesFromApps(appRepository.getAllApps())
                         } else {
-                            if (prefs.addFavorite(pkg)) {
-                                Toast.makeText(this, R.string.favorite_added, Toast.LENGTH_SHORT).show()
-                                refreshFavoritesFromApps(appRepository.getAllApps())
-                            } else {
-                                Toast.makeText(this, R.string.max_favorites, Toast.LENGTH_SHORT).show()
-                            }
+                            Toast.makeText(this, R.string.max_favorites, Toast.LENGTH_SHORT).show()
                         }
                     }
-                    1 -> appRepository.openAppInfo(pkg)
+                    true
                 }
+                MENU_APP_INFO -> {
+                    appRepository.openAppInfo(pkg)
+                    true
+                }
+                MENU_UNINSTALL -> {
+                    appRepository.uninstallApp(pkg)
+                    true
+                }
+                else -> false
             }
-            .show()
+        }
+        popup.show()
     }
 
     private fun updateClockAndDate() {
         val now = Date()
         binding.home.clock.text = clockFormat.format(now)
-        val dateText = dateFormat.format(now)
+        val dateText = formatTurkishDate(now)
         val battery = readBatteryPercent()
         binding.home.date.text = if (battery in 0..100) {
-            "$dateText . $battery%"
+            "$dateText \u00B7 $battery%"
         } else {
             dateText
         }
     }
 
+    private fun formatTurkishDate(date: Date): String {
+        return dateFormat.format(date)
+            .split(" ")
+            .joinToString(" ") { part ->
+                part.replaceFirstChar { ch ->
+                    if (ch.isLowerCase()) ch.titlecase(trLocale) else ch.toString()
+                }
+            }
+    }
+
     private fun readBatteryPercent(): Int {
+        if (lastBatteryPercent in 0..100) return lastBatteryPercent
         val bm = getSystemService(BATTERY_SERVICE) as? BatteryManager
         val capacity = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        if (capacity in 0..100) return capacity
-        val sticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        if (capacity in 0..100) {
+            lastBatteryPercent = capacity
+            return capacity
+        }
+        val sticky = ContextCompat.registerReceiver(
+            this,
+            null,
+            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-        return if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        if (level >= 0 && scale > 0) {
+            lastBatteryPercent = (level * 100) / scale
+            return lastBatteryPercent
+        }
+        return -1
+    }
+
+    private fun openControlCenter() {
+        if (isDrawerOpen || glanceView.visibility == View.VISIBLE) return
+        setHomeContentHidden(true)
+        controlCenterView.show()
+    }
+
+    private fun setHomeContentHidden(hidden: Boolean) {
+        val home = binding.home.root
+        home.animate().cancel()
+        home.animate().alpha(if (hidden) 0f else 1f).setDuration(180).start()
     }
 
     @SuppressLint("WrongConstant", "PrivateApi")
-    private fun expandNotifications() {
+    private fun openNotifications() {
         try {
             val statusBarService = getSystemService("statusbar") ?: return
             val statusBarManager = Class.forName("android.app.StatusBarManager")
@@ -709,6 +1038,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             expand.invoke(statusBarService)
         } catch (_: Exception) {
         }
+    }
+
+    private fun openGlance() {
+        if (isDrawerOpen || controlCenterView.visibility == View.VISIBLE) return
+        setHomeContentHidden(true)
+        glanceView.show()
     }
 
     private fun registerTimeReceiver() {
@@ -754,9 +1089,64 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         packageReceiverRegistered = false
     }
 
+    private fun isPointInView(view: View, rawX: Float, rawY: Float): Boolean {
+        if (view.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        view.getLocationInWindow(loc)
+        return rawX >= loc[0] && rawX <= loc[0] + view.width &&
+            rawY >= loc[1] && rawY <= loc[1] + view.height
+    }
+
+    private fun createSearchIconDrawable(): Drawable {
+        val strokeColor = ContextCompat.getColor(this, R.color.search_icon)
+        val strokePx = 1.8f * resources.displayMetrics.density
+        return object : Drawable() {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = strokeColor
+                style = Paint.Style.STROKE
+                strokeWidth = strokePx
+                strokeCap = Paint.Cap.ROUND
+            }
+
+            override fun draw(canvas: Canvas) {
+                val b = bounds
+                val w = b.width().toFloat()
+                val h = b.height().toFloat()
+                val sx = w / 24f
+                val sy = h / 24f
+                canvas.drawCircle(b.left + 11f * sx, b.top + 11f * sy, 7f * minOf(sx, sy), paint)
+                canvas.drawLine(
+                    b.left + 16.5f * sx,
+                    b.top + 16.5f * sy,
+                    b.left + 21f * sx,
+                    b.top + 21f * sy,
+                    paint
+                )
+            }
+
+            override fun setAlpha(alpha: Int) {
+                paint.alpha = alpha
+            }
+
+            override fun setColorFilter(colorFilter: ColorFilter?) {
+                paint.colorFilter = colorFilter
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+        }
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val APPWIDGET_HOST_ID = 1024
         private const val DEFAULT_WALLPAPER_FILE = "home_default.mp4"
+        private const val MENU_REMOVE_HOME = 1
+        private const val MENU_MOVE_UP = 2
+        private const val MENU_MOVE_DOWN = 3
+        private const val MENU_APP_INFO = 4
+        private const val MENU_UNINSTALL = 5
+        private const val MENU_TOGGLE_HOME = 6
     }
 }

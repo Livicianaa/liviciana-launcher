@@ -2,14 +2,15 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
     android:clickable="true"
     android:focusable="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingVertical="8dp">
+    android:paddingHorizontal="4dp"
+    android:paddingVertical="7dp">
 
     <FrameLayout
+        android:id="@+id/chipContainer"
         android:layout_width="40dp"
         android:layout_height="40dp"
         android:background="@drawable/chip_bg">
@@ -27,12 +28,13 @@
         android:id="@+id/name"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="14dp"
+        android:layout_marginStart="15dp"
         android:layout_weight="1"
         android:ellipsize="end"
-        android:fontFamily="sans-serif-medium"
+        android:fontFamily="@font/fredoka_semibold"
+        android:letterSpacing="0.01"
         android:maxLines="1"
         android:textColor="@color/fg"
-        android:textSize="21sp" />
+        android:textSize="22sp" />
 
 </LinearLayout>

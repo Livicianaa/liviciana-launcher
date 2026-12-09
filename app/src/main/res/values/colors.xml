@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="fg">#FFF5F6F8</color>
+    <color name="date_fg">#FFD7DADE</color>
     <color name="muted">#FF9AA0AA</color>
+    <color name="index_letter">#FF7B818B</color>
+    <color name="search_icon">#FFAEB3BB</color>
+    <color name="search_bg">#1AFFFFFF</color>
+    <color name="drawer_bg">#E6000000</color>
     <color name="chip">#FFC9CDD4</color>
+    <color name="chip_home_bg">#33000000</color>
+    <color name="chip_home_stroke">#22FFFFFF</color>
+    <color name="chip_drawer_bg">#24D2D6DE</color>
+    <color name="home_indicator">#4DFFFFFF</color>
     <color name="accent">#FFF1A9C4</color>
     <color name="accent2">#FFF3DD8E</color>
     <color name="bg">#FF07080A</color>
