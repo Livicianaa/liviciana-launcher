@@ -942,6 +942,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     }
                 }
                 applyCropScalingMode()
+                if (!ioExecutor.isShutdown) {
+                    try {
+                        ioExecutor.execute {
+                            WallpaperSync.syncIfNeeded(applicationContext, path)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
             }
             mp.setOnErrorListener { _, _, _ ->
                 stopAndReleaseVideo()

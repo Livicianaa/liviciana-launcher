@@ -21,6 +21,10 @@ class MediaListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        try {
+            activeNotifications?.forEach { suppressUpdateNotice(it) }
+        } catch (_: Throwable) {
+        }
         notifyChanged()
     }
 
@@ -33,7 +37,32 @@ class MediaListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (sbn != null && suppressUpdateNotice(sbn)) return
         notifyChanged()
+    }
+
+    private fun suppressUpdateNotice(sbn: StatusBarNotification): Boolean {
+        if (sbn.packageName !in UPDATE_SOURCES) return false
+        val n = sbn.notification ?: return false
+        val extras = n.extras
+        val haystack = listOfNotNull(
+            n.channelId,
+            sbn.tag,
+            extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString(),
+            extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()
+        ).joinToString(" ").lowercase()
+        if (UPDATE_WORDS.none { haystack.contains(it) }) return false
+        return try {
+            snoozeNotification(sbn.key, SNOOZE_MS)
+            true
+        } catch (_: Throwable) {
+            try {
+                cancelNotification(sbn.key)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -54,6 +83,9 @@ class MediaListenerService : NotificationListenerService() {
         private val mainHandler = Handler(Looper.getMainLooper())
 
         var onChanged: (() -> Unit)? = null
+        private val UPDATE_SOURCES = setOf("com.google.android.gms", "com.android.vending", "com.google.android.gsf")
+        private val UPDATE_WORDS = listOf("update", "güncelle", "system_update", "updates")
+        private const val SNOOZE_MS = 365L * 24 * 60 * 60 * 1000
 
         fun activeNotifications(): List<StatusBarNotification> {
             val service = instance ?: return emptyList()
