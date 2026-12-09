@@ -1,22 +1,29 @@
 package me.liviciana.launcher
 
 import android.content.Context
-import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 class GlanceStore(context: Context) {
-
-    data class CountdownTarget(
-        val year: Int,
-        val month: Int,
-        val day: Int,
-        val label: String
-    )
 
     private val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun getCardOrder(): List<String> {
         val widgetIds = getWidgetIds()
+        val validWidgetKeys = widgetIds.map { widgetCardId(it) }.toSet()
+
+        if (sp.getInt(KEY_ORDER_VERSION, 1) < CURRENT_ORDER_VERSION) {
+            val migrated = DEFAULT_ORDER.toMutableList()
+            for (id in widgetIds) {
+                val key = widgetCardId(id)
+                val addIdx = migrated.indexOf(CARD_ADD_WIDGET)
+                if (addIdx >= 0) migrated.add(addIdx, key) else migrated.add(key)
+            }
+            sp.edit()
+                .putString(KEY_CARD_ORDER, migrated.joinToString(SEP))
+                .putInt(KEY_ORDER_VERSION, CURRENT_ORDER_VERSION)
+                .apply()
+            return migrated
+        }
+
         val list = if (!sp.contains(KEY_CARD_ORDER)) {
             DEFAULT_ORDER.toMutableList()
         } else {
@@ -25,38 +32,39 @@ class GlanceStore(context: Context) {
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
+                .filter { it in BUILTIN_CARDS || it == CARD_ADD_WIDGET || it in validWidgetKeys }
                 .toMutableList()
         }
 
-        if (!list.contains(CARD_ADD_WIDGET)) {
-            val mediaIdx = list.indexOf(CARD_MEDIA)
-            if (mediaIdx >= 0) list.add(mediaIdx, CARD_ADD_WIDGET) else list.add(CARD_ADD_WIDGET)
-        }
-
-        val validWidgetKeys = widgetIds.map { widgetCardId(it) }.toSet()
-        list.removeAll { isWidgetCard(it) && it !in validWidgetKeys }
+        list.remove(CARD_ADD_WIDGET)
         for (id in widgetIds) {
             val key = widgetCardId(id)
             if (!list.contains(key)) {
-                val addIdx = list.indexOf(CARD_ADD_WIDGET)
-                if (addIdx >= 0) list.add(addIdx, key) else list.add(key)
+                list.add(key)
             }
         }
+        list.add(CARD_ADD_WIDGET)
         return list
     }
 
     fun setCardOrder(order: List<String>) {
-        val cleaned = order.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        sp.edit().putString(KEY_CARD_ORDER, cleaned.joinToString(SEP)).apply()
+        val cleaned = order.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
+        cleaned.remove(CARD_ADD_WIDGET)
+        cleaned.add(CARD_ADD_WIDGET)
+        sp.edit()
+            .putString(KEY_CARD_ORDER, cleaned.joinToString(SEP))
+            .putInt(KEY_ORDER_VERSION, CURRENT_ORDER_VERSION)
+            .apply()
     }
 
     fun moveCard(cardId: String, delta: Int): Boolean {
-        if (delta == 0) return false
+        if (delta == 0 || cardId == CARD_ADD_WIDGET) return false
         val list = getCardOrder().toMutableList()
+        val movableCount = list.count { it != CARD_ADD_WIDGET }
         val index = list.indexOf(cardId)
-        if (index < 0) return false
+        if (index !in 0 until movableCount) return false
         val target = index + delta
-        if (target !in list.indices) return false
+        if (target !in 0 until movableCount) return false
         val item = list.removeAt(index)
         list.add(target, item)
         setCardOrder(list)
@@ -81,11 +89,25 @@ class GlanceStore(context: Context) {
         if (cardId !in BUILTIN_CARDS) return
         val list = getCardOrder().toMutableList()
         if (list.contains(cardId)) return
-        if (cardId == CARD_MEDIA) {
-            list.add(cardId)
-        } else {
-            val addIdx = list.indexOf(CARD_ADD_WIDGET)
-            if (addIdx >= 0) list.add(addIdx, cardId) else list.add(cardId)
+        when (cardId) {
+            CARD_WEATHER -> list.add(0, cardId)
+            CARD_BATTERY -> {
+                val storageIdx = list.indexOf(CARD_STORAGE)
+                if (storageIdx >= 0) {
+                    list.add(storageIdx, cardId)
+                } else {
+                    insertBeforeWidgets(list, cardId)
+                }
+            }
+            CARD_STORAGE -> {
+                val batteryIdx = list.indexOf(CARD_BATTERY)
+                if (batteryIdx >= 0) {
+                    list.add(batteryIdx + 1, cardId)
+                } else {
+                    insertBeforeWidgets(list, cardId)
+                }
+            }
+            else -> insertBeforeWidgets(list, cardId)
         }
         setCardOrder(list)
     }
@@ -129,57 +151,9 @@ class GlanceStore(context: Context) {
         }
     }
 
-    fun getCountdownTarget(): CountdownTarget {
-        if (sp.contains(KEY_COUNTDOWN_YEAR)) {
-            val year = sp.getInt(KEY_COUNTDOWN_YEAR, -1)
-            val month = sp.getInt(KEY_COUNTDOWN_MONTH, 1)
-            val day = sp.getInt(KEY_COUNTDOWN_DAY, 1)
-            val label = sp.getString(KEY_COUNTDOWN_LABEL, DEFAULT_COUNTDOWN_LABEL)
-                ?.takeIf { it.isNotBlank() } ?: DEFAULT_COUNTDOWN_LABEL
-            if (year > 0) {
-                try {
-                    LocalDate.of(year, month, day)
-                    return CountdownTarget(year, month, day, label)
-                } catch (_: Exception) {
-                }
-            }
-        }
-        return defaultCountdownTarget()
-    }
-
-    fun setCountdownTarget(year: Int, month: Int, day: Int, label: String) {
-        val cleanLabel = label.trim().ifEmpty { DEFAULT_COUNTDOWN_LABEL }
-        sp.edit()
-            .putInt(KEY_COUNTDOWN_YEAR, year)
-            .putInt(KEY_COUNTDOWN_MONTH, month)
-            .putInt(KEY_COUNTDOWN_DAY, day)
-            .putString(KEY_COUNTDOWN_LABEL, cleanLabel)
-            .apply()
-    }
-
-    fun resetCountdownTarget() {
-        sp.edit()
-            .remove(KEY_COUNTDOWN_YEAR)
-            .remove(KEY_COUNTDOWN_MONTH)
-            .remove(KEY_COUNTDOWN_DAY)
-            .remove(KEY_COUNTDOWN_LABEL)
-            .apply()
-    }
-
-    fun getDaysRemaining(target: CountdownTarget = getCountdownTarget()): Long {
-        val today = LocalDate.now()
-        return try {
-            val date = LocalDate.of(target.year, target.month, target.day)
-            ChronoUnit.DAYS.between(today, date)
-        } catch (_: Exception) {
-            0L
-        }
-    }
-
-    private fun defaultCountdownTarget(): CountdownTarget {
-        val today = LocalDate.now()
-        val year = if (today.monthValue == 1 && today.dayOfMonth == 1) today.year else today.year + 1
-        return CountdownTarget(year, 1, 1, DEFAULT_COUNTDOWN_LABEL)
+    private fun insertBeforeWidgets(list: MutableList<String>, cardId: String) {
+        val idx = list.indexOfFirst { isWidgetCard(it) || it == CARD_ADD_WIDGET }
+        if (idx >= 0) list.add(idx, cardId) else list.add(cardId)
     }
 
     private fun saveWidgetIds(ids: List<Int>) {
@@ -189,38 +163,29 @@ class GlanceStore(context: Context) {
     companion object {
         private const val PREFS_NAME = "glance"
         private const val KEY_CARD_ORDER = "card_order"
+        private const val KEY_ORDER_VERSION = "card_order_version"
+        private const val CURRENT_ORDER_VERSION = 2
         private const val KEY_WIDGET_IDS = "widget_ids"
-        private const val KEY_COUNTDOWN_YEAR = "countdown_year"
-        private const val KEY_COUNTDOWN_MONTH = "countdown_month"
-        private const val KEY_COUNTDOWN_DAY = "countdown_day"
-        private const val KEY_COUNTDOWN_LABEL = "countdown_label"
-        private const val DEFAULT_COUNTDOWN_LABEL = "Yılbaşı"
         private const val SEP = ","
 
-        const val CARD_DATE = "date"
-        const val CARD_BATTERY = "battery"
         const val CARD_WEATHER = "weather"
-        const val CARD_COUNTDOWN = "countdown"
+        const val CARD_BATTERY = "battery"
         const val CARD_STORAGE = "storage"
-        const val CARD_ADD_WIDGET = "add_widget"
         const val CARD_MEDIA = "media"
+        const val CARD_ADD_WIDGET = "add_widget"
         const val WIDGET_PREFIX = "widget:"
 
         val DEFAULT_ORDER = listOf(
-            CARD_DATE,
-            CARD_BATTERY,
             CARD_WEATHER,
-            CARD_COUNTDOWN,
+            CARD_BATTERY,
             CARD_STORAGE,
-            CARD_ADD_WIDGET,
-            CARD_MEDIA
+            CARD_MEDIA,
+            CARD_ADD_WIDGET
         )
 
         val BUILTIN_CARDS = listOf(
-            CARD_DATE,
-            CARD_BATTERY,
             CARD_WEATHER,
-            CARD_COUNTDOWN,
+            CARD_BATTERY,
             CARD_STORAGE,
             CARD_MEDIA
         )
@@ -233,6 +198,6 @@ class GlanceStore(context: Context) {
             if (isWidgetCard(cardId)) cardId.removePrefix(WIDGET_PREFIX).toIntOrNull() else null
 
         fun isHalfWidth(cardId: String): Boolean =
-            cardId == CARD_DATE || cardId == CARD_BATTERY || cardId == CARD_COUNTDOWN || cardId == CARD_STORAGE
+            cardId == CARD_BATTERY || cardId == CARD_STORAGE
     }
 }

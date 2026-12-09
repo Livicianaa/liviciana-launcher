@@ -66,10 +66,10 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
     private var downY = 0f
     private var isDragging = false
     private var isUnlocking = false
-    private var wasKeyguardSecureAndLocked = false
+    private var awaitingSecureKeyguard = false
     private var velocityTracker: VelocityTracker? = null
 
-    private val unlockFallbackRunnable = Runnable { finishUnlock() }
+    private val unlockFallbackRunnable = Runnable { finishUnlockImmediate() }
 
     private val lockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -89,18 +89,24 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
                 Intent.ACTION_SCREEN_ON -> {
                     updateClockAndDate()
                     updateBattery()
-                    if (isActivityResumed && mediaPlayer == null && videoSurface != null) {
+                    if (isActivityResumed && mediaPlayer == null) {
+                        ensureVideoSurface()
                         startVideo()
                     }
                 }
                 Intent.ACTION_SCREEN_OFF -> {
-                    stopAndReleaseVideo()
-                    resetContentImmediate()
+                    releaseVideoResources()
+                    if (!isFinishing && !isDestroyed) {
+                        binding.root.removeCallbacks(unlockFallbackRunnable)
+                        isUnlocking = false
+                        awaitingSecureKeyguard = false
+                        resetContentImmediate()
+                    }
                 }
                 Intent.ACTION_USER_PRESENT -> {
                     val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                    if (wasKeyguardSecureAndLocked && km?.isKeyguardLocked == false) {
-                        finishUnlock()
+                    if (awaitingSecureKeyguard && km?.isKeyguardLocked == false) {
+                        finishUnlockImmediate()
                     }
                 }
             }
@@ -109,6 +115,9 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setWindowAnimations(0)
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(false)
@@ -131,13 +140,28 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
         updateBattery()
     }
 
+    override fun onStart() {
+        super.onStart()
+        binding.videoTexture.surfaceTextureListener = this
+        if (!isUnlocking) {
+            resetContentImmediate()
+        }
+        updateClockAndDate()
+        updateBattery()
+    }
+
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        setIntent(intent)
         binding.root.removeCallbacks(unlockFallbackRunnable)
         isUnlocking = false
+        awaitingSecureKeyguard = false
+        lastBatteryPercent = -1
         resetContentImmediate()
         updateClockAndDate()
         updateBattery()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 
     override fun onResume() {
@@ -149,19 +173,17 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
         updateBattery()
 
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        wasKeyguardSecureAndLocked = km?.isKeyguardSecure == true && km.isKeyguardLocked
-        if (isUnlocking) {
+        if (awaitingSecureKeyguard) {
             if (km == null || !km.isKeyguardLocked) {
-                finishUnlock()
+                finishUnlockImmediate()
                 return
             }
+            awaitingSecureKeyguard = false
             isUnlocking = false
             resetContentPosition()
         }
 
-        if (videoSurface == null && binding.videoTexture.isAvailable) {
-            binding.videoTexture.surfaceTexture?.let { videoSurface = Surface(it) }
-        }
+        ensureVideoSurface()
         startVideo()
     }
 
@@ -170,6 +192,23 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
         unregisterReceivers()
         stopAndReleaseVideo()
         super.onPause()
+    }
+
+    override fun onStop() {
+        binding.root.removeCallbacks(unlockFallbackRunnable)
+        unregisterReceivers()
+        releaseVideoResources()
+        binding.videoTexture.surfaceTextureListener = null
+        lastBatteryPercent = -1
+        if (!isFinishing && !isDestroyed && !awaitingSecureKeyguard) {
+            if (isScreenInteractive()) {
+                finishAndRemoveTask()
+            } else {
+                isUnlocking = false
+                resetContentImmediate()
+            }
+        }
+        super.onStop()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -181,12 +220,12 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
 
     override fun onDestroy() {
         binding.root.removeCallbacks(unlockFallbackRunnable)
+        binding.contentContainer.animate().cancel()
         velocityTracker?.recycle()
         velocityTracker = null
         unregisterReceivers()
-        stopAndReleaseVideo()
-        videoSurface?.release()
-        videoSurface = null
+        releaseVideoResources()
+        binding.videoTexture.surfaceTextureListener = null
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -254,7 +293,7 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         videoSurface?.release()
-        videoSurface = Surface(surface)
+        videoSurface = if (!surface.isReleased) Surface(surface) else null
         if (isActivityResumed) {
             startVideo()
         }
@@ -265,9 +304,7 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-        stopAndReleaseVideo()
-        videoSurface?.release()
-        videoSurface = null
+        releaseVideoResources()
         return true
     }
 
@@ -351,69 +388,68 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
         if (isUnlocking) return
         isUnlocking = true
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        if (km == null || !km.isKeyguardLocked) {
-            finishUnlock()
-            return
-        }
-        if (!km.isKeyguardSecure) {
-            binding.root.removeCallbacks(unlockFallbackRunnable)
-            binding.root.postDelayed(unlockFallbackRunnable, 250L)
+        if (km != null && km.isKeyguardSecure && km.isKeyguardLocked) {
+            awaitingSecureKeyguard = true
+            val currentY = binding.contentContainer.translationY
+            val targetY = minOf(currentY - dp(64).toFloat(), -screenHeightPx() * 0.25f)
+            binding.contentContainer.animate().cancel()
+            binding.contentContainer.animate()
+                .translationY(targetY)
+                .alpha(0f)
+                .setDuration(UNLOCK_ANIM_MS)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
             try {
                 km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
                     override fun onDismissSucceeded() {
-                        runOnUiThread { finishUnlock() }
+                        runOnUiThread { finishUnlockImmediate() }
                     }
 
                     override fun onDismissCancelled() {
-                        runOnUiThread { finishUnlock() }
+                        runOnUiThread {
+                            awaitingSecureKeyguard = false
+                            isUnlocking = false
+                            resetContentPosition()
+                            applyImmersiveMode()
+                        }
                     }
 
                     override fun onDismissError() {
-                        runOnUiThread { finishUnlock() }
+                        runOnUiThread { finishUnlockImmediate() }
                     }
                 })
             } catch (_: Exception) {
-                finishUnlock()
+                finishUnlockImmediate()
             }
             return
         }
-        val targetY = -screenHeightPx() * 0.25f
+        animateAndFinishUnlock()
+    }
+
+    private fun animateAndFinishUnlock() {
+        val currentY = binding.contentContainer.translationY
+        val targetY = minOf(currentY - dp(64).toFloat(), -screenHeightPx() * 0.25f)
+        binding.root.removeCallbacks(unlockFallbackRunnable)
+        binding.root.postDelayed(unlockFallbackRunnable, UNLOCK_ANIM_MS + 50L)
+        binding.contentContainer.animate().cancel()
         binding.contentContainer.animate()
             .translationY(targetY)
             .alpha(0f)
-            .setDuration(140L)
+            .setDuration(UNLOCK_ANIM_MS)
             .setInterpolator(DecelerateInterpolator())
+            .withEndAction { finishUnlockImmediate() }
             .start()
-        try {
-            km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() {
-                    runOnUiThread { finishUnlock() }
-                }
-
-                override fun onDismissCancelled() {
-                    runOnUiThread {
-                        isUnlocking = false
-                        resetContentPosition()
-                        applyImmersiveMode()
-                    }
-                }
-
-                override fun onDismissError() {
-                    runOnUiThread { finishUnlock() }
-                }
-            })
-        } catch (_: Exception) {
-            finishUnlock()
-        }
     }
 
-    private fun finishUnlock() {
+    private fun finishUnlockImmediate() {
         binding.root.removeCallbacks(unlockFallbackRunnable)
+        awaitingSecureKeyguard = false
         if (isFinishing || isDestroyed) return
         isUnlocking = true
-        finish()
+        releaseVideoResources()
+        finishAndRemoveTask()
         @Suppress("DEPRECATION")
-        overridePendingTransition(0, R.anim.fade_out)
+        overridePendingTransition(0, 0)
     }
 
     private fun resetContentPosition() {
@@ -573,9 +609,28 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
         binding.videoTexture.setTransform(matrix)
     }
 
+    private fun ensureVideoSurface() {
+        if (videoSurface == null && binding.videoTexture.isAvailable) {
+            val st = binding.videoTexture.surfaceTexture
+            if (st != null && !st.isReleased) {
+                videoSurface = Surface(st)
+            }
+        }
+    }
+
+    private fun releaseVideoResources() {
+        stopAndReleaseVideo()
+        videoSurface?.release()
+        videoSurface = null
+    }
+
     private fun stopAndReleaseVideo() {
         val mp = mediaPlayer ?: return
         mediaPlayer = null
+        try {
+            mp.setSurface(null)
+        } catch (_: Exception) {
+        }
         try {
             if (mp.isPlaying) {
                 mp.stop()
@@ -680,5 +735,6 @@ class LockActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
     companion object {
         private const val DEFAULT_LOCK_ASSET = "lock_default.mp4"
         private const val CUSTOM_LOCK_WALLPAPER_FILE = "lock_wallpaper.mp4"
+        private const val UNLOCK_ANIM_MS = 200L
     }
 }

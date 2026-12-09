@@ -74,6 +74,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var appWidgetHost: AppWidgetHost
     private lateinit var glanceView: GlanceView
     private lateinit var controlCenterView: ControlCenterView
+    private lateinit var notificationPanelView: NotificationPanelView
 
     private val trLocale = Locale("tr", "TR")
     private val clockFormat = SimpleDateFormat("HH:mm", trLocale)
@@ -101,6 +102,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var draggingVertically = false
     private var draggingHorizontally = false
     private var draggingGlanceOpen = false
+    private var gestureStartedInOverlay = false
     private var draggingControlCenterOpen = false
     private var swipeHandled = false
     private var drawerDownAtTop = true
@@ -110,6 +112,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private var lastBatteryPercent = -1
     private var isBatteryCharging = false
+    private var lastSystemStatusBarVisible: Boolean? = null
     private var indexLetters: List<String> = emptyList()
     private var indexPositions: Map<String, Int> = emptyMap()
     private var activeIndexPos = -1
@@ -197,6 +200,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         if (controlCenterView.visibility == View.VISIBLE) {
             controlCenterView.hide()
         }
+        if (notificationPanelView.visibility == View.VISIBLE) {
+            notificationPanelView.hide()
+        }
         if (glanceView.visibility == View.VISIBLE) {
             glanceView.hide()
         }
@@ -209,6 +215,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         super.onResume()
         isActivityResumed = true
         applySystemBarsVisibility()
+        ViewCompat.requestApplyInsets(binding.root)
         registerTimeReceiver()
         readBatteryState()
         updateClockAndDate()
@@ -234,6 +241,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             applySystemBarsVisibility()
+            ViewCompat.requestApplyInsets(binding.root)
         }
     }
 
@@ -270,6 +278,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            gestureStartedInOverlay = isOverlayOpen()
+        }
+        if (gestureStartedInOverlay) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                val handled = super.dispatchTouchEvent(ev)
+                gestureStartedInOverlay = false
+                return handled
+            }
+            return super.dispatchTouchEvent(ev)
+        }
         if (!draggingGlanceOpen && !draggingControlCenterOpen && isOverlayOpen()) {
             draggingVertically = false
             draggingHorizontally = false
@@ -314,7 +333,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                             val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
                             super.dispatchTouchEvent(cancel)
                             cancel.recycle()
-                            if (dx < 0f && controlCenterView.visibility != View.VISIBLE) {
+                            if (dx < 0f && !isOverlayOpen()) {
                                 draggingGlanceOpen = true
                                 glanceView.beginInteractiveOpen()
                                 updateHomeAlphaForGlanceDrag(dx)
@@ -459,6 +478,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun setupEdgeToEdge() {
         applySystemBarsVisibility()
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            updateCustomStatusBarVisibility(insets.isVisible(WindowInsetsCompat.Type.statusBars()))
+
             val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val cutoutInsets = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             val statusIgnored = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
@@ -524,6 +545,23 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     Insets.of(statusIgnored.left, effectiveTop, statusIgnored.right, statusIgnored.bottom)
                 )
                 .build()
+        }
+        ViewCompat.requestApplyInsets(binding.root)
+    }
+
+    private fun updateCustomStatusBarVisibility(systemStatusVisible: Boolean) {
+        if (lastSystemStatusBarVisible == systemStatusVisible) return
+        val isInitial = lastSystemStatusBarVisible == null
+        lastSystemStatusBarVisible = systemStatusVisible
+        val targetAlpha = if (systemStatusVisible) 0f else 1f
+        binding.statusBar.animate().cancel()
+        if (isInitial) {
+            binding.statusBar.alpha = targetAlpha
+        } else {
+            binding.statusBar.animate()
+                .alpha(targetAlpha)
+                .setDuration(STATUS_BAR_FADE_MS)
+                .start()
         }
     }
 
@@ -765,10 +803,24 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+
+        notificationPanelView = NotificationPanelView(this).apply {
+            visibility = View.GONE
+            onClosed = { setHomeContentHidden(false) }
+        }
+        binding.overlayContainer.addView(
+            notificationPanelView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
     }
 
     private fun isOverlayOpen(): Boolean {
-        return controlCenterView.visibility == View.VISIBLE || glanceView.visibility == View.VISIBLE
+        return controlCenterView.visibility == View.VISIBLE ||
+            notificationPanelView.visibility == View.VISIBLE ||
+            glanceView.visibility == View.VISIBLE
     }
 
     private fun setupBackPress() {
@@ -778,6 +830,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 override fun handleOnBackPressed() {
                     when {
                         controlCenterView.visibility == View.VISIBLE -> controlCenterView.hide()
+                        notificationPanelView.visibility == View.VISIBLE -> notificationPanelView.hide()
                         glanceView.visibility == View.VISIBLE -> glanceView.hide()
                         isDrawerOpen -> closeDrawer()
                     }
@@ -1211,7 +1264,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun beginInteractiveControlCenterOpen() {
-        if (isDrawerOpen || glanceView.visibility == View.VISIBLE) return
+        if (isDrawerOpen || isOverlayOpen()) return
         controlCenterView.show()
         controlCenterView.findViewById<View>(R.id.ccScrim)?.let { scrim ->
             scrim.animate().cancel()
@@ -1271,7 +1324,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun openControlCenter() {
-        if (isDrawerOpen || glanceView.visibility == View.VISIBLE) return
+        if (isDrawerOpen || isOverlayOpen()) return
         setHomeContentHidden(true)
         controlCenterView.show()
         controlCenterView.findViewById<View>(R.id.ccScrim)?.let { scrim ->
@@ -1301,19 +1354,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         home.animate().alpha(if (hidden) 0f else 1f).setDuration(180).start()
     }
 
-    @SuppressLint("WrongConstant", "PrivateApi")
     private fun openNotifications() {
-        try {
-            val statusBarService = getSystemService("statusbar") ?: return
-            val statusBarManager = Class.forName("android.app.StatusBarManager")
-            val expand = statusBarManager.getMethod("expandNotificationsPanel")
-            expand.invoke(statusBarService)
-        } catch (_: Exception) {
-        }
+        if (isDrawerOpen || isOverlayOpen()) return
+        setHomeContentHidden(true)
+        notificationPanelView.show()
     }
 
     private fun openGlance() {
-        if (isDrawerOpen || controlCenterView.visibility == View.VISIBLE) return
+        if (isDrawerOpen || isOverlayOpen()) return
         setHomeContentHidden(true)
         glanceView.show()
     }
@@ -1506,6 +1554,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         private const val DEFAULT_WALLPAPER_FILE = "home_default.mp4"
         private const val TOP_SWIPE_ZONE_RATIO = 0.12f
         private const val CONTROL_CENTER_OPEN_MS = 200L
+        private const val STATUS_BAR_FADE_MS = 150L
         private const val MENU_REMOVE_HOME = 1
         private const val MENU_MOVE_UP = 2
         private const val MENU_MOVE_DOWN = 3

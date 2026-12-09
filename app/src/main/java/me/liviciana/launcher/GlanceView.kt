@@ -1,7 +1,7 @@
 package me.liviciana.launcher
 
+import android.Manifest
 import android.app.Activity
-import android.app.DatePickerDialog
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
@@ -11,9 +11,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.location.Address
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -45,26 +50,28 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import java.text.SimpleDateFormat
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Calendar
+import androidx.core.widget.NestedScrollView
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -73,37 +80,42 @@ class GlanceView(
     private val host: AppWidgetHost
 ) : FrameLayout(activity) {
 
+    private data class GlanceWeather(
+        val temperatureC: Double,
+        val weatherCode: Int,
+        val description: String,
+        val windSpeedKmh: Double,
+        val cityName: String,
+        val maxTempC: Double?,
+        val minTempC: Double?,
+        val timestampMs: Long
+    )
+
     var onClosed: (() -> Unit)? = null
 
+    private val appContext = activity.applicationContext
     private val store = GlanceStore(activity)
-    private val weatherFetcher = WeatherFetcher(activity)
+    private val weatherPrefs = appContext.getSharedPreferences(WEATHER_PREFS_NAME, Context.MODE_PRIVATE)
     private val appWidgetManager = AppWidgetManager.getInstance(activity)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val trLocale = Locale("tr", "TR")
-    private val weekdayFormat = SimpleDateFormat("EEEE", trLocale)
-    private val monthFormat = SimpleDateFormat("MMMM", trLocale)
     private val mediaListenerComponent = ComponentName(context, MEDIA_LISTENER_CLASS)
 
-    private val fredokaBold = loadWeightedFont(R.font.fredoka, 700)
     private val fredokaSemiBold = loadWeightedFont(R.font.fredoka, 600)
+    private val interMedium = loadWeightedFont(R.font.inter, 500)
     private val interRegular = loadWeightedFont(R.font.inter, 400)
 
-    private val scrollView: ScrollView
-    private val titleView: TextView
-    private val editButton: ImageButton
+    private val scrollView: NestedScrollView
+    private val editButton: TextView
     private val cardsContainer: LinearLayout
     private val restoreContainer: LinearLayout
 
-    private lateinit var dateDayView: TextView
-    private lateinit var dateSubView: TextView
     private lateinit var batteryPctView: TextView
     private lateinit var batterySubView: TextView
     private lateinit var weatherIconView: ImageView
     private lateinit var weatherTempView: TextView
     private lateinit var weatherSubView: TextView
-    private lateinit var countdownDaysView: TextView
-    private lateinit var countdownSubView: TextView
-    private lateinit var countdownLabelView: TextView
+    private lateinit var weatherMaxView: TextView
+    private lateinit var weatherMinView: TextView
     private lateinit var storageValView: TextView
     private lateinit var mediaArtView: ImageView
     private lateinit var mediaDiscView: ImageView
@@ -114,16 +126,18 @@ class GlanceView(
     private lateinit var mediaPlayBtn: ImageButton
     private lateinit var mediaNextBtn: ImageButton
 
-    private val dateCardBody: View
-    private val batteryCardBody: View
     private val weatherCardBody: View
-    private val countdownCardBody: View
+    private val batteryCardBody: View
     private val storageCardBody: View
     private val addWidgetCardBody: View
     private val mediaCardBody: View
 
     private val widgetViews = mutableMapOf<Int, AppWidgetHostView>()
     private var pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+
+    private val weatherLock = Any()
+    private var weatherInFlight = false
+    private var weatherMemoryCache: GlanceWeather? = loadPersistedWeather()
 
     private var editMode = false
     private var isOpen = false
@@ -138,6 +152,7 @@ class GlanceView(
     private val minFlingVelocity = (400f * resources.displayMetrics.density)
     private var downX = 0f
     private var downY = 0f
+    private var dragStartX = 0f
     private var draggingToClose = false
     private var verticalScrolling = false
     private var velocityTracker: VelocityTracker? = null
@@ -146,15 +161,8 @@ class GlanceView(
 
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
-            when (intent?.action) {
-                Intent.ACTION_BATTERY_CHANGED -> updateBattery(intent)
-                Intent.ACTION_TIME_TICK,
-                Intent.ACTION_DATE_CHANGED,
-                Intent.ACTION_TIME_CHANGED,
-                Intent.ACTION_TIMEZONE_CHANGED -> {
-                    updateDate()
-                    updateCountdown()
-                }
+            if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {
+                updateBattery(intent)
             }
         }
     }
@@ -196,21 +204,22 @@ class GlanceView(
 
         LayoutInflater.from(activity).inflate(R.layout.view_glance, this, true)
         scrollView = findViewById(R.id.glanceScroll)
-        titleView = findViewById(R.id.glanceTitle)
         editButton = findViewById(R.id.glanceEditButton)
         cardsContainer = findViewById(R.id.glanceCardsContainer)
         restoreContainer = findViewById(R.id.glanceRestoreContainer)
 
-        titleView.typeface = fredokaBold
-        scrollView.setPadding(0, dp(36), 0, dp(24))
+        editButton.typeface = interMedium
+        scrollView.setPadding(0, dp(40), 0, dp(48))
 
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             val statusIgnored = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
+            val navIgnored = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars())
             val topInset = maxOf(bars.top, statusIgnored.top, dp(28))
-            scrollView.setPadding(0, topInset + dp(12), 0, bars.bottom + dp(24))
+            val bottomInset = maxOf(bars.bottom, navIgnored.bottom)
+            scrollView.setPadding(0, topInset + dp(10), 0, bottomInset + dp(28))
             insets
         }
 
@@ -218,10 +227,8 @@ class GlanceView(
             setEditMode(!editMode)
         }
 
-        dateCardBody = createDateCardBody()
-        batteryCardBody = createBatteryCardBody()
         weatherCardBody = createWeatherCardBody()
-        countdownCardBody = createCountdownCardBody()
+        batteryCardBody = createBatteryCardBody()
         storageCardBody = createStorageCardBody()
         addWidgetCardBody = createAddWidgetCardBody()
         mediaCardBody = createMediaCardBody()
@@ -239,7 +246,7 @@ class GlanceView(
         }
 
         rebuildCards()
-        applyWeatherData(weatherFetcher.getCached(), loading = true)
+        applyWeatherData(getCachedWeather(), loading = true)
     }
 
     override fun onAttachedToWindow() {
@@ -388,6 +395,7 @@ class GlanceView(
             visibility = View.GONE
             translationX = 0f
             alpha = 1f
+            scrollView.scrollTo(0, 0)
             isHiding = false
             onClosed?.invoke()
             return
@@ -404,6 +412,7 @@ class GlanceView(
                     visibility = View.GONE
                     translationX = 0f
                     alpha = 1f
+                    scrollView.scrollTo(0, 0)
                     isHiding = false
                     onClosed?.invoke()
                 }
@@ -412,9 +421,7 @@ class GlanceView(
     }
 
     fun refresh() {
-        updateDate()
         updateBattery(null)
-        updateCountdown()
         updateStorage()
         refreshWeather(forceRefresh = false)
         refreshMedia()
@@ -471,6 +478,7 @@ class GlanceView(
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.rawX
                 downY = ev.rawY
+                dragStartX = ev.rawX
                 draggingToClose = false
                 verticalScrolling = false
                 recycleVelocityTracker()
@@ -484,10 +492,10 @@ class GlanceView(
                 if (!draggingToClose && !verticalScrolling) {
                     if (abs(dy) > touchSlop && abs(dy) >= abs(dx)) {
                         verticalScrolling = true
-                    } else if (dx > touchSlop && abs(dx) > abs(dy) * 1.2f) {
+                    } else if (dx > touchSlop && dx > abs(dy) * 1.5f) {
                         draggingToClose = true
+                        dragStartX = ev.rawX
                         animate().cancel()
-                        translationX = dx.coerceIn(0f, pageWidth())
                         return true
                     }
                 }
@@ -514,6 +522,7 @@ class GlanceView(
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.rawX
                 downY = ev.rawY
+                dragStartX = ev.rawX
                 draggingToClose = false
                 verticalScrolling = false
                 return true
@@ -524,14 +533,15 @@ class GlanceView(
                 if (!draggingToClose && !verticalScrolling) {
                     if (abs(dy) > touchSlop && abs(dy) >= abs(dx)) {
                         verticalScrolling = true
-                    } else if (dx > touchSlop && abs(dx) > abs(dy) * 1.2f) {
+                    } else if (dx > touchSlop && dx > abs(dy) * 1.5f) {
                         draggingToClose = true
+                        dragStartX = ev.rawX
                         animate().cancel()
                     }
                 }
                 if (draggingToClose) {
                     val w = pageWidth()
-                    translationX = dx.coerceIn(0f, w)
+                    translationX = (ev.rawX - dragStartX).coerceIn(0f, w)
                 }
                 return true
             }
@@ -539,7 +549,7 @@ class GlanceView(
                 if (draggingToClose) {
                     velocityTracker?.computeCurrentVelocity(1000)
                     val vx = velocityTracker?.xVelocity ?: 0f
-                    val dx = ev.rawX - downX
+                    val dx = ev.rawX - dragStartX
                     val w = pageWidth()
                     draggingToClose = false
                     verticalScrolling = false
@@ -573,15 +583,15 @@ class GlanceView(
     private fun setEditMode(enabled: Boolean) {
         if (editMode == enabled) return
         editMode = enabled
-        editButton.setImageResource(
-            if (editMode) R.drawable.ic_glance_done else R.drawable.ic_glance_edit
-        )
+        editButton.text = if (editMode) "Bitti" else "Düzenle"
+        editButton.setTextColor(if (editMode) COLOR_PRIMARY else COLOR_SUBTITLE)
         rebuildCards()
     }
 
     private fun rebuildCards() {
         cardsContainer.removeAllViews()
         val order = store.getCardOrder()
+        val movableCount = order.count { it != GlanceStore.CARD_ADD_WIDGET }
         val gap = dp(12)
 
         var i = 0
@@ -600,8 +610,8 @@ class GlanceView(
                         bottomMargin = gap
                     }
                 }
-                val leftCard = buildCardSlot(id, i, order.size)
-                val rightCard = buildCardSlot(nextId, i + 1, order.size)
+                val leftCard = buildCardSlot(id, i, movableCount)
+                val rightCard = buildCardSlot(nextId, i + 1, movableCount)
                 if (leftCard != null && rightCard != null) {
                     leftCard.layoutParams = LinearLayout.LayoutParams(
                         0,
@@ -626,7 +636,7 @@ class GlanceView(
                 }
                 i += 2
             } else {
-                val card = buildCardSlot(id, i, order.size)
+                val card = buildCardSlot(id, i, movableCount)
                 if (card != null) {
                     addFullWidthCard(card, gap)
                 }
@@ -647,7 +657,7 @@ class GlanceView(
         cardsContainer.addView(view)
     }
 
-    private fun buildCardSlot(cardId: String, index: Int, totalCount: Int): View? {
+    private fun buildCardSlot(cardId: String, index: Int, movableCount: Int): View? {
         if (cardId == GlanceStore.CARD_ADD_WIDGET) {
             detachFromParent(addWidgetCardBody)
             return addWidgetCardBody
@@ -659,10 +669,8 @@ class GlanceView(
             getOrCreateWidgetHostView(widgetId) ?: return null
         } else {
             when (cardId) {
-                GlanceStore.CARD_DATE -> dateCardBody
-                GlanceStore.CARD_BATTERY -> batteryCardBody
                 GlanceStore.CARD_WEATHER -> weatherCardBody
-                GlanceStore.CARD_COUNTDOWN -> countdownCardBody
+                GlanceStore.CARD_BATTERY -> batteryCardBody
                 GlanceStore.CARD_STORAGE -> storageCardBody
                 GlanceStore.CARD_MEDIA -> mediaCardBody
                 else -> return null
@@ -676,17 +684,19 @@ class GlanceView(
             setBackgroundResource(R.drawable.bg_glance_card)
             outlineProvider = ViewOutlineProvider.BACKGROUND
             clipToOutline = true
-            val pad = if (isWidget) dp(10) else dp(15)
+            val pad = when {
+                isWidget -> dp(10)
+                cardId == GlanceStore.CARD_WEATHER -> dp(18)
+                else -> dp(15)
+            }
             setPadding(pad, pad, pad, pad)
             if (!editMode && !isWidget) {
                 when (cardId) {
-                    GlanceStore.CARD_DATE -> setOnClickListener { openCalendarApp() }
                     GlanceStore.CARD_WEATHER -> setOnClickListener {
                         alpha = 0.7f
                         animate().alpha(1f).setDuration(220L).start()
                         refreshWeather(forceRefresh = true)
                     }
-                    GlanceStore.CARD_COUNTDOWN -> setOnClickListener { showCountdownEditor() }
                     GlanceStore.CARD_MEDIA -> setOnClickListener {
                         if (!hasMediaPermission) {
                             openNotificationListenerSettings()
@@ -699,7 +709,7 @@ class GlanceView(
         }
 
         if (editMode) {
-            wrapper.addView(createEditControlsRow(cardId, index, totalCount))
+            wrapper.addView(createEditControlsRow(cardId, index, movableCount))
         }
 
         val bodyParams = if (isWidget) {
@@ -717,7 +727,7 @@ class GlanceView(
         return wrapper
     }
 
-    private fun createEditControlsRow(cardId: String, index: Int, totalCount: Int): View {
+    private fun createEditControlsRow(cardId: String, index: Int, movableCount: Int): View {
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
@@ -754,8 +764,8 @@ class GlanceView(
             setImageResource(R.drawable.ic_glance_down)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             contentDescription = "Aşağı taşı"
-            isEnabled = index < totalCount - 1
-            alpha = if (index < totalCount - 1) 1f else 0.3f
+            isEnabled = index < movableCount - 1
+            alpha = if (index < movableCount - 1) 1f else 0.3f
             layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply {
                 marginEnd = btnGap
             }
@@ -857,41 +867,88 @@ class GlanceView(
     }
 
     private fun cardDisplayName(cardId: String): String = when (cardId) {
-        GlanceStore.CARD_DATE -> "Tarih"
-        GlanceStore.CARD_BATTERY -> "Batarya"
         GlanceStore.CARD_WEATHER -> "Hava durumu"
-        GlanceStore.CARD_COUNTDOWN -> "Geri sayım"
+        GlanceStore.CARD_BATTERY -> "Pil"
         GlanceStore.CARD_STORAGE -> "Depolama"
         GlanceStore.CARD_MEDIA -> "Medya"
         else -> cardId
     }
 
-    private fun createDateCardBody(): View {
+    private fun createWeatherCardBody(): View {
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val iconBox = createIconBox(R.drawable.ic_glance_calendar, dp(36), dp(18))
-        val col = LinearLayout(activity).apply {
+        val leftCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(10)
-            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        dateDayView = TextView(activity).apply {
+        weatherTempView = TextView(activity).apply {
             typeface = fredokaSemiBold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 40f)
             setTextColor(COLOR_PRIMARY)
             includeFontPadding = false
+            maxLines = 1
         }
-        dateSubView = TextView(activity).apply {
+        weatherSubView = TextView(activity).apply {
             typeface = interRegular
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(COLOR_SUBTITLE)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4)
+            }
+        }
+        leftCol.addView(weatherTempView)
+        leftCol.addView(weatherSubView)
+
+        val rightCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(12)
+            }
+        }
+
+        val iconBox = FrameLayout(activity).apply {
+            setBackgroundResource(R.drawable.bg_glance_icon_box)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        }
+        weatherIconView = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_glance_weather_partly)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = LayoutParams(dp(22), dp(22), Gravity.CENTER)
+        }
+        iconBox.addView(weatherIconView)
+
+        weatherMaxView = TextView(activity).apply {
+            typeface = fredokaSemiBold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(COLOR_PRIMARY)
+            includeFontPadding = false
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+            }
+        }
+        weatherMinView = TextView(activity).apply {
+            typeface = interRegular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(COLOR_SUBTITLE)
+            includeFontPadding = false
+            maxLines = 1
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -900,10 +957,12 @@ class GlanceView(
             }
         }
 
-        col.addView(dateDayView)
-        col.addView(dateSubView)
-        root.addView(iconBox)
-        root.addView(col)
+        rightCol.addView(iconBox)
+        rightCol.addView(weatherMaxView)
+        rightCol.addView(weatherMinView)
+
+        root.addView(leftCol)
+        root.addView(rightCol)
         return root
     }
 
@@ -935,99 +994,6 @@ class GlanceView(
 
         root.addView(batteryPctView)
         root.addView(batterySubView)
-        return root
-    }
-
-    private fun createWeatherCardBody(): View {
-        val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val iconBox = FrameLayout(activity).apply {
-            setBackgroundResource(R.drawable.bg_glance_icon_box)
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-        }
-        weatherIconView = ImageView(activity).apply {
-            setImageResource(R.drawable.ic_glance_weather_partly)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LayoutParams(dp(20), dp(20), Gravity.CENTER)
-        }
-        iconBox.addView(weatherIconView)
-
-        val col = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(12)
-            }
-        }
-
-        weatherTempView = TextView(activity).apply {
-            typeface = fredokaSemiBold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            setTextColor(COLOR_PRIMARY)
-            includeFontPadding = false
-        }
-        weatherSubView = TextView(activity).apply {
-            typeface = interRegular
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(COLOR_SUBTITLE)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(2)
-            }
-        }
-
-        col.addView(weatherTempView)
-        col.addView(weatherSubView)
-        root.addView(iconBox)
-        root.addView(col)
-        return root
-    }
-
-    private fun createCountdownCardBody(): View {
-        val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        countdownDaysView = TextView(activity).apply {
-            typeface = fredokaSemiBold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
-            setTextColor(COLOR_COUNTDOWN)
-            includeFontPadding = false
-        }
-        countdownSubView = TextView(activity).apply {
-            typeface = interRegular
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setTextColor(COLOR_SUBTITLE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(2)
-            }
-        }
-        countdownLabelView = TextView(activity).apply {
-            typeface = fredokaSemiBold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(COLOR_PRIMARY)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(8)
-            }
-        }
-
-        root.addView(countdownDaysView)
-        root.addView(countdownSubView)
-        root.addView(countdownLabelView)
         return root
     }
 
@@ -1217,29 +1183,6 @@ class GlanceView(
         return root
     }
 
-    private fun createIconBox(iconRes: Int, boxSizePx: Int, iconSizePx: Int): FrameLayout {
-        val box = FrameLayout(activity).apply {
-            setBackgroundResource(R.drawable.bg_glance_icon_box)
-            layoutParams = LinearLayout.LayoutParams(boxSizePx, boxSizePx)
-        }
-        val icon = ImageView(activity).apply {
-            setImageResource(iconRes)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LayoutParams(iconSizePx, iconSizePx, Gravity.CENTER)
-        }
-        box.addView(icon)
-        return box
-    }
-
-    private fun updateDate() {
-        val now = Calendar.getInstance()
-        val dayNum = now.get(Calendar.DAY_OF_MONTH).toString()
-        val weekday = capitalizeTr(weekdayFormat.format(now.time))
-        val month = capitalizeTr(monthFormat.format(now.time))
-        dateDayView.text = dayNum
-        dateSubView.text = "$weekday · $month"
-    }
-
     private fun updateBattery(receivedIntent: Intent?) {
         val batteryIntent = receivedIntent
             ?: context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -1250,106 +1193,13 @@ class GlanceView(
 
         batteryPctView.text = "$pct%"
         batterySubView.text = when (status) {
-            BatteryManager.BATTERY_STATUS_CHARGING -> "Batarya · şarj oluyor"
-            BatteryManager.BATTERY_STATUS_FULL -> "Batarya · tam dolu"
+            BatteryManager.BATTERY_STATUS_CHARGING -> "Pil · şarj oluyor"
+            BatteryManager.BATTERY_STATUS_FULL -> "Pil · tam dolu"
             else -> {
                 val estHours = (pct * 0.16f).roundToInt().coerceAtLeast(1)
-                "Batarya · $estHours saat"
+                "Pil · $estHours saat"
             }
         }
-    }
-
-    private fun updateCountdown() {
-        val target = store.getCountdownTarget()
-        val days = store.getDaysRemaining(target)
-        when {
-            days > 0L -> {
-                countdownDaysView.text = days.toString()
-                countdownSubView.text = "gün kaldı"
-            }
-            days == 0L -> {
-                countdownDaysView.text = "0"
-                countdownSubView.text = "bugün"
-            }
-            else -> {
-                countdownDaysView.text = (-days).toString()
-                countdownSubView.text = "gün geçti"
-            }
-        }
-        countdownLabelView.text = target.label
-    }
-
-    private fun showCountdownEditor() {
-        val current = store.getCountdownTarget()
-        var selectedYear = current.year
-        var selectedMonth = current.month
-        var selectedDay = current.day
-        val dateFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", trLocale)
-
-        val container = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(4))
-        }
-
-        val labelInput = EditText(activity).apply {
-            hint = "Etiket (ör. Yılbaşı)"
-            setText(current.label)
-            setTextColor(COLOR_PRIMARY)
-            setHintTextColor(COLOR_SUBTITLE)
-            isSingleLine = true
-            setSelection(text.length)
-        }
-
-        val dateRow = TextView(activity).apply {
-            typeface = fredokaSemiBold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(Color.parseColor("#FFF1A9C4"))
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            setBackgroundResource(R.drawable.bg_glance_card)
-            text = "Tarih: ${LocalDate.of(selectedYear, selectedMonth, selectedDay).format(dateFormatter)}"
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(12)
-            }
-            setOnClickListener {
-                DatePickerDialog(
-                    activity,
-                    { _, y, mZero, d ->
-                        selectedYear = y
-                        selectedMonth = mZero + 1
-                        selectedDay = d
-                        text = "Tarih: ${LocalDate.of(selectedYear, selectedMonth, selectedDay).format(dateFormatter)}"
-                    },
-                    selectedYear,
-                    selectedMonth - 1,
-                    selectedDay
-                ).show()
-            }
-        }
-
-        container.addView(labelInput)
-        container.addView(dateRow)
-
-        AlertDialog.Builder(activity)
-            .setTitle("Geri sayımı düzenle")
-            .setView(container)
-            .setPositiveButton("Kaydet") { _, _ ->
-                store.setCountdownTarget(
-                    selectedYear,
-                    selectedMonth,
-                    selectedDay,
-                    labelInput.text?.toString().orEmpty()
-                )
-                updateCountdown()
-            }
-            .setNeutralButton("Varsayılan") { _, _ ->
-                store.resetCountdownTarget()
-                updateCountdown()
-            }
-            .setNegativeButton("İptal", null)
-            .show()
     }
 
     private fun updateStorage() {
@@ -1384,36 +1234,245 @@ class GlanceView(
         }
     }
 
+    private fun getCachedWeather(): GlanceWeather? = synchronized(weatherLock) { weatherMemoryCache }
+
     private fun refreshWeather(forceRefresh: Boolean) {
-        val cached = weatherFetcher.getCached()
+        val cached = getCachedWeather()
         if (cached != null) {
             applyWeatherData(cached, loading = false)
         }
-        weatherFetcher.fetch(forceRefresh = forceRefresh) { data ->
-            applyWeatherData(data, loading = false)
+        val shouldFetch = synchronized(weatherLock) {
+            val current = weatherMemoryCache
+            val now = System.currentTimeMillis()
+            val freshEnough = !forceRefresh &&
+                current != null &&
+                current.maxTempC != null &&
+                current.minTempC != null &&
+                (now - current.timestampMs) < WEATHER_CACHE_TTL_MS
+            if (freshEnough || weatherInFlight) {
+                false
+            } else {
+                weatherInFlight = true
+                true
+            }
+        }
+        if (!shouldFetch) return
+
+        weatherExecutor.execute {
+            val fresh = fetchWeatherFromOpenMeteo()
+            val result = synchronized(weatherLock) {
+                if (fresh != null) {
+                    weatherMemoryCache = fresh
+                    persistWeather(fresh)
+                }
+                weatherInFlight = false
+                weatherMemoryCache
+            }
+            mainHandler.post {
+                applyWeatherData(result, loading = false)
+            }
         }
     }
 
-    private fun applyWeatherData(data: WeatherFetcher.WeatherData?, loading: Boolean) {
+    private fun fetchWeatherFromOpenMeteo(): GlanceWeather? {
+        val location = resolveWeatherLocation()
+        val lat = location?.latitude ?: DEFAULT_LAT
+        val lon = location?.longitude ?: DEFAULT_LON
+        val city = if (location != null) resolveWeatherCity(lat, lon) else DEFAULT_CITY
+
+        val urlStr = String.format(
+            Locale.US,
+            "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+            lat,
+            lon
+        )
+
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode !in 200..299) {
+                return null
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val root = JSONObject(body)
+            val current = root.getJSONObject("current")
+            val temp = current.getDouble("temperature_2m")
+            val code = current.getInt("weather_code")
+            val wind = current.getDouble("wind_speed_10m")
+            val daily = root.optJSONObject("daily")
+            val maxTemp = daily?.optJSONArray("temperature_2m_max")
+                ?.takeIf { it.length() > 0 && !it.isNull(0) }
+                ?.optDouble(0, Double.NaN)
+                ?.takeIf { !it.isNaN() }
+            val minTemp = daily?.optJSONArray("temperature_2m_min")
+                ?.takeIf { it.length() > 0 && !it.isNull(0) }
+                ?.optDouble(0, Double.NaN)
+                ?.takeIf { !it.isNaN() }
+            GlanceWeather(
+                temperatureC = temp,
+                weatherCode = code,
+                description = WeatherFetcher.describeWeatherCode(code),
+                windSpeedKmh = wind,
+                cityName = city,
+                maxTempC = maxTemp,
+                minTempC = minTemp,
+                timestampMs = System.currentTimeMillis()
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun resolveWeatherLocation(): Location? {
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasFine = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasCoarse && !hasFine) return null
+
+        val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return null
+
+        val providers = linkedSetOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            providers.add(LocationManager.FUSED_PROVIDER)
+        }
+        providers.add(LocationManager.NETWORK_PROVIDER)
+        providers.add(LocationManager.GPS_PROVIDER)
+        providers.add(LocationManager.PASSIVE_PROVIDER)
+        try {
+            providers.addAll(lm.getProviders(true))
+        } catch (_: Exception) {
+        }
+
+        var best: Location? = null
+        for (provider in providers) {
+            val candidate = try {
+                lm.getLastKnownLocation(provider)
+            } catch (_: SecurityException) {
+                null
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            if (best == null || candidate.time > best.time) {
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    private fun resolveWeatherCity(lat: Double, lon: Double): String {
+        if (!Geocoder.isPresent()) return DEFAULT_CITY
+        val geocoder = Geocoder(appContext, Locale("tr", "TR"))
+        val address: Address? = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val ref = AtomicReference<Address?>()
+                val latch = CountDownLatch(1)
+                geocoder.getFromLocation(lat, lon, 1, object : Geocoder.GeocodeListener {
+                    override fun onGeocode(addresses: MutableList<Address>) {
+                        ref.set(addresses.firstOrNull())
+                        latch.countDown()
+                    }
+
+                    override fun onError(errorMessage: String?) {
+                        latch.countDown()
+                    }
+                })
+                latch.await(3, TimeUnit.SECONDS)
+                ref.get()
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocation(lat, lon, 1)?.firstOrNull()
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        if (address == null) return DEFAULT_CITY
+        val locality = address.locality?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals("Merkez", ignoreCase = true) }
+        val admin = address.adminArea?.trim()?.takeIf { it.isNotEmpty() }
+        val subAdmin = address.subAdminArea?.trim()?.takeIf { it.isNotEmpty() }
+        return locality ?: admin ?: subAdmin ?: DEFAULT_CITY
+    }
+
+    private fun loadPersistedWeather(): GlanceWeather? {
+        if (!weatherPrefs.contains(KEY_WEATHER_TS)) return null
+        val ts = weatherPrefs.getLong(KEY_WEATHER_TS, 0L)
+        if (ts <= 0L) return null
+        val temp = java.lang.Double.longBitsToDouble(weatherPrefs.getLong(KEY_WEATHER_TEMP, 0L))
+        val wind = java.lang.Double.longBitsToDouble(weatherPrefs.getLong(KEY_WEATHER_WIND, 0L))
+        val code = weatherPrefs.getInt(KEY_WEATHER_CODE, 0)
+        val city = weatherPrefs.getString(KEY_WEATHER_CITY, DEFAULT_CITY)
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_CITY
+        val maxTemp = if (weatherPrefs.contains(KEY_WEATHER_MAX)) {
+            java.lang.Double.longBitsToDouble(weatherPrefs.getLong(KEY_WEATHER_MAX, 0L))
+        } else {
+            null
+        }
+        val minTemp = if (weatherPrefs.contains(KEY_WEATHER_MIN)) {
+            java.lang.Double.longBitsToDouble(weatherPrefs.getLong(KEY_WEATHER_MIN, 0L))
+        } else {
+            null
+        }
+        return GlanceWeather(
+            temperatureC = temp,
+            weatherCode = code,
+            description = WeatherFetcher.describeWeatherCode(code),
+            windSpeedKmh = wind,
+            cityName = city,
+            maxTempC = maxTemp,
+            minTempC = minTemp,
+            timestampMs = ts
+        )
+    }
+
+    private fun persistWeather(data: GlanceWeather) {
+        val editor = weatherPrefs.edit()
+            .putLong(KEY_WEATHER_TEMP, java.lang.Double.doubleToRawLongBits(data.temperatureC))
+            .putLong(KEY_WEATHER_WIND, java.lang.Double.doubleToRawLongBits(data.windSpeedKmh))
+            .putInt(KEY_WEATHER_CODE, data.weatherCode)
+            .putString(KEY_WEATHER_CITY, data.cityName)
+            .putLong(KEY_WEATHER_TS, data.timestampMs)
+        if (data.maxTempC != null) {
+            editor.putLong(KEY_WEATHER_MAX, java.lang.Double.doubleToRawLongBits(data.maxTempC))
+        } else {
+            editor.remove(KEY_WEATHER_MAX)
+        }
+        if (data.minTempC != null) {
+            editor.putLong(KEY_WEATHER_MIN, java.lang.Double.doubleToRawLongBits(data.minTempC))
+        } else {
+            editor.remove(KEY_WEATHER_MIN)
+        }
+        editor.apply()
+    }
+
+    private fun applyWeatherData(data: GlanceWeather?, loading: Boolean) {
         if (data == null) {
             weatherIconView.setImageResource(R.drawable.ic_glance_weather_partly)
-            weatherTempView.text = "--°C"
+            weatherTempView.text = "--°"
             weatherSubView.text = if (loading) "Hava durumu yükleniyor..." else "Bağlantı yok · dokunup yenile"
+            weatherMaxView.text = "Maks --°"
+            weatherMinView.text = "Min --°"
             return
         }
         val tempInt = data.temperatureC.roundToInt()
-        val windInt = data.windSpeedKmh.roundToInt()
         weatherIconView.setImageResource(WeatherFetcher.iconResForWeatherCode(data.weatherCode))
-        weatherTempView.text = "${tempInt}°C"
-        weatherSubView.text = "${data.description} · ${data.cityName} · rüzgar ${windInt}km/s"
-    }
-
-    private fun openCalendarApp() {
-        try {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR)
-            activity.startActivity(intent)
-        } catch (_: Exception) {
-        }
+        weatherTempView.text = "${tempInt}°"
+        weatherSubView.text = "${data.description} · ${data.cityName}"
+        weatherMaxView.text = data.maxTempC?.let { "Maks ${it.roundToInt()}°" } ?: "Maks --°"
+        weatherMinView.text = data.minTempC?.let { "Min ${it.roundToInt()}°" } ?: "Min --°"
     }
 
     @Suppress("DEPRECATION")
@@ -1787,13 +1846,7 @@ class GlanceView(
 
     private fun registerLiveUpdates() {
         if (!liveRegistered) {
-            val filter = IntentFilter().apply {
-                addAction(Intent.ACTION_BATTERY_CHANGED)
-                addAction(Intent.ACTION_TIME_TICK)
-                addAction(Intent.ACTION_DATE_CHANGED)
-                addAction(Intent.ACTION_TIME_CHANGED)
-                addAction(Intent.ACTION_TIMEZONE_CHANGED)
-            }
+            val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
             try {
                 ContextCompat.registerReceiver(
                     context,
@@ -1846,12 +1899,6 @@ class GlanceView(
         }
     }
 
-    private fun capitalizeTr(text: String): String {
-        return text.replaceFirstChar { ch ->
-            if (ch.isLowerCase()) ch.titlecase(trLocale) else ch.toString()
-        }
-    }
-
     private fun resolveSelectableBorderless(): Int {
         val tv = TypedValue()
         context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
@@ -1894,9 +1941,25 @@ class GlanceView(
         private const val MEDIA_ACTION_PLAY_PAUSE = 2
         private const val MEDIA_ACTION_NEXT = 3
 
+        private const val WEATHER_PREFS_NAME = "glance"
+        private const val KEY_WEATHER_TEMP = "weather_temp_bits"
+        private const val KEY_WEATHER_WIND = "weather_wind_bits"
+        private const val KEY_WEATHER_CODE = "weather_code"
+        private const val KEY_WEATHER_CITY = "weather_city"
+        private const val KEY_WEATHER_TS = "weather_ts"
+        private const val KEY_WEATHER_MAX = "weather_max_bits"
+        private const val KEY_WEATHER_MIN = "weather_min_bits"
+        private const val DEFAULT_LAT = 41.2061
+        private const val DEFAULT_LON = 32.6204
+        private const val DEFAULT_CITY = "Karabük"
+        private const val WEATHER_CACHE_TTL_MS = 30L * 60L * 1000L
+
+        private val weatherExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "glance-weather-daily").apply { isDaemon = true }
+        }
+
         private val COLOR_BACKDROP = Color.parseColor("#9406070A")
         private val COLOR_PRIMARY = Color.parseColor("#FFFFFFFF")
         private val COLOR_SUBTITLE = Color.parseColor("#B3FFFFFF")
-        private val COLOR_COUNTDOWN = Color.parseColor("#FFFF7A90")
     }
 }
