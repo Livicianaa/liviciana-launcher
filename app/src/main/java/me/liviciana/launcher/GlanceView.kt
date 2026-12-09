@@ -127,6 +127,7 @@ class GlanceView(
 
     private var editMode = false
     private var isOpen = false
+    private var isDraggingOpen = false
     private var isHiding = false
     private var liveRegistered = false
     private var sessionListenerRegistered = false
@@ -134,10 +135,11 @@ class GlanceView(
     private var activeController: MediaController? = null
 
     private val touchSlop = ViewConfiguration.get(activity).scaledTouchSlop
-    private val minFlingVelocity = (140f * resources.displayMetrics.density)
+    private val minFlingVelocity = (400f * resources.displayMetrics.density)
     private var downX = 0f
     private var downY = 0f
     private var draggingToClose = false
+    private var verticalScrolling = false
     private var velocityTracker: VelocityTracker? = null
 
     private var backCallback: OnBackPressedCallback? = null
@@ -203,8 +205,12 @@ class GlanceView(
         scrollView.setPadding(0, dp(36), 0, dp(24))
 
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            scrollView.setPadding(0, bars.top + dp(12), 0, bars.bottom + dp(24))
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val statusIgnored = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
+            val topInset = maxOf(bars.top, statusIgnored.top, dp(28))
+            scrollView.setPadding(0, topInset + dp(12), 0, bars.bottom + dp(24))
             insets
         }
 
@@ -257,11 +263,90 @@ class GlanceView(
         super.onDetachedFromWindow()
     }
 
+    fun beginInteractiveOpen() {
+        animate().cancel()
+        isDraggingOpen = true
+        isHiding = false
+        isOpen = false
+        if (visibility != View.VISIBLE) {
+            translationX = pageWidth()
+            alpha = 1f
+            visibility = View.VISIBLE
+            refresh()
+            ViewCompat.requestApplyInsets(this)
+        }
+    }
+
+    fun updateInteractiveOpen(dx: Float) {
+        if (!isDraggingOpen) return
+        val w = pageWidth()
+        translationX = (w + dx).coerceIn(0f, w)
+    }
+
+    fun finishInteractiveOpen() {
+        isDraggingOpen = false
+        isOpen = true
+        isHiding = false
+        backCallback?.isEnabled = true
+        registerLiveUpdates()
+        requestFocus()
+        ViewCompat.requestApplyInsets(this)
+
+        val w = pageWidth()
+        val remaining = (translationX / w).coerceIn(0f, 1f)
+        val duration = (110L + (150L * remaining).toLong()).coerceIn(110L, 260L)
+        animate().cancel()
+        animate()
+            .translationX(0f)
+            .alpha(1f)
+            .setDuration(duration)
+            .setInterpolator(DecelerateInterpolator(1.8f))
+            .withEndAction(null)
+            .start()
+    }
+
+    fun cancelInteractiveOpen() {
+        isDraggingOpen = false
+        isOpen = false
+        isHiding = true
+        backCallback?.isEnabled = false
+        unregisterLiveUpdates()
+
+        val w = pageWidth()
+        animate().cancel()
+        if (translationX >= w - 1f) {
+            visibility = View.GONE
+            translationX = 0f
+            alpha = 1f
+            isHiding = false
+            onClosed?.invoke()
+            return
+        }
+        val remaining = ((w - translationX) / w).coerceIn(0f, 1f)
+        val duration = (100L + (140L * remaining).toLong()).coerceIn(100L, 240L)
+        animate()
+            .translationX(w)
+            .alpha(1f)
+            .setDuration(duration)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .withEndAction {
+                if (!isOpen && !isDraggingOpen) {
+                    visibility = View.GONE
+                    translationX = 0f
+                    alpha = 1f
+                    isHiding = false
+                    onClosed?.invoke()
+                }
+            }
+            .start()
+    }
+
     fun show() {
         if (isOpen && !isHiding) {
             refresh()
             return
         }
+        isDraggingOpen = false
         isOpen = true
         isHiding = false
         backCallback?.isEnabled = true
@@ -270,9 +355,8 @@ class GlanceView(
 
         animate().cancel()
         if (visibility != View.VISIBLE) {
-            val w = if (width > 0) width.toFloat() else resources.displayMetrics.widthPixels.toFloat()
-            translationX = -w
-            alpha = 0f
+            translationX = pageWidth()
+            alpha = 1f
             visibility = View.VISIBLE
         }
         requestFocus()
@@ -280,15 +364,16 @@ class GlanceView(
         animate()
             .translationX(0f)
             .alpha(1f)
-            .setDuration(260L)
+            .setDuration(240L)
             .setInterpolator(DecelerateInterpolator(1.8f))
             .withEndAction(null)
             .start()
     }
 
     fun hide() {
-        if (!isOpen && visibility != View.VISIBLE) return
+        if (!isOpen && !isDraggingOpen && visibility != View.VISIBLE) return
         if (isHiding) return
+        isDraggingOpen = false
         isHiding = true
         isOpen = false
         if (editMode) {
@@ -297,19 +382,31 @@ class GlanceView(
         backCallback?.isEnabled = false
         unregisterLiveUpdates()
 
-        val w = if (width > 0) width.toFloat() else resources.displayMetrics.widthPixels.toFloat()
+        val w = pageWidth()
         animate().cancel()
+        if (translationX >= w - 1f) {
+            visibility = View.GONE
+            translationX = 0f
+            alpha = 1f
+            isHiding = false
+            onClosed?.invoke()
+            return
+        }
+        val remaining = ((w - translationX) / w).coerceIn(0f, 1f)
+        val duration = (110L + (130L * remaining).toLong()).coerceIn(110L, 240L)
         animate()
-            .translationX(-w)
-            .alpha(0f)
-            .setDuration(220L)
+            .translationX(w)
+            .alpha(1f)
+            .setDuration(duration)
             .setInterpolator(DecelerateInterpolator(1.5f))
             .withEndAction {
-                visibility = View.GONE
-                translationX = 0f
-                alpha = 1f
-                isHiding = false
-                onClosed?.invoke()
+                if (!isOpen && !isDraggingOpen) {
+                    visibility = View.GONE
+                    translationX = 0f
+                    alpha = 1f
+                    isHiding = false
+                    onClosed?.invoke()
+                }
             }
             .start()
     }
@@ -375,16 +472,24 @@ class GlanceView(
                 downX = ev.rawX
                 downY = ev.rawY
                 draggingToClose = false
+                verticalScrolling = false
                 recycleVelocityTracker()
-                velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                velocityTracker = VelocityTracker.obtain()
+                addRawMovement(ev)
             }
             MotionEvent.ACTION_MOVE -> {
-                velocityTracker?.addMovement(ev)
+                addRawMovement(ev)
                 val dx = ev.rawX - downX
                 val dy = ev.rawY - downY
-                if (!draggingToClose && dx < -touchSlop && abs(dx) > abs(dy) * 1.25f) {
-                    draggingToClose = true
-                    return true
+                if (!draggingToClose && !verticalScrolling) {
+                    if (abs(dy) > touchSlop && abs(dy) >= abs(dx)) {
+                        verticalScrolling = true
+                    } else if (dx > touchSlop && abs(dx) > abs(dy) * 1.2f) {
+                        draggingToClose = true
+                        animate().cancel()
+                        translationX = dx.coerceIn(0f, pageWidth())
+                        return true
+                    }
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -392,6 +497,7 @@ class GlanceView(
                     recycleVelocityTracker()
                 }
                 draggingToClose = false
+                verticalScrolling = false
             }
         }
         return super.onInterceptTouchEvent(ev)
@@ -402,26 +508,30 @@ class GlanceView(
         if (velocityTracker == null) {
             velocityTracker = VelocityTracker.obtain()
         }
-        velocityTracker?.addMovement(ev)
+        addRawMovement(ev)
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.rawX
                 downY = ev.rawY
                 draggingToClose = false
+                verticalScrolling = false
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = ev.rawX - downX
                 val dy = ev.rawY - downY
-                if (!draggingToClose && dx < -touchSlop && abs(dx) > abs(dy) * 1.25f) {
-                    draggingToClose = true
+                if (!draggingToClose && !verticalScrolling) {
+                    if (abs(dy) > touchSlop && abs(dy) >= abs(dx)) {
+                        verticalScrolling = true
+                    } else if (dx > touchSlop && abs(dx) > abs(dy) * 1.2f) {
+                        draggingToClose = true
+                        animate().cancel()
+                    }
                 }
                 if (draggingToClose) {
-                    val offset = dx.coerceAtMost(0f)
-                    translationX = offset
-                    val w = width.coerceAtLeast(1).toFloat()
-                    alpha = (1f + (offset / w) * 0.45f).coerceIn(0.35f, 1f)
+                    val w = pageWidth()
+                    translationX = dx.coerceIn(0f, w)
                 }
                 return true
             }
@@ -430,23 +540,29 @@ class GlanceView(
                     velocityTracker?.computeCurrentVelocity(1000)
                     val vx = velocityTracker?.xVelocity ?: 0f
                     val dx = ev.rawX - downX
-                    val w = width.coerceAtLeast(1).toFloat()
+                    val w = pageWidth()
                     draggingToClose = false
+                    verticalScrolling = false
                     recycleVelocityTracker()
                     if (ev.actionMasked == MotionEvent.ACTION_UP &&
-                        (dx < -w * 0.25f || vx < -minFlingVelocity)
+                        vx > -minFlingVelocity &&
+                        (dx >= w * 0.30f || vx >= minFlingVelocity)
                     ) {
                         hide()
                     } else {
+                        val remaining = (translationX / w).coerceIn(0f, 1f)
+                        val duration = (100L + (120L * remaining).toLong()).coerceIn(100L, 220L)
+                        animate().cancel()
                         animate()
                             .translationX(0f)
                             .alpha(1f)
-                            .setDuration(180L)
+                            .setDuration(duration)
                             .setInterpolator(DecelerateInterpolator())
                             .start()
                     }
                     return true
                 }
+                verticalScrolling = false
                 recycleVelocityTracker()
                 return true
             }
@@ -1744,6 +1860,20 @@ class GlanceView(
 
     private fun detachFromParent(view: View) {
         (view.parent as? ViewGroup)?.removeView(view)
+    }
+
+    private fun pageWidth(): Float {
+        val w = width.takeIf { it > 0 }
+            ?: (parent as? View)?.width?.takeIf { it > 0 }
+            ?: resources.displayMetrics.widthPixels
+        return w.coerceAtLeast(1).toFloat()
+    }
+
+    private fun addRawMovement(ev: MotionEvent) {
+        val copy = MotionEvent.obtain(ev)
+        copy.setLocation(ev.rawX, ev.rawY)
+        velocityTracker?.addMovement(copy)
+        copy.recycle()
     }
 
     private fun recycleVelocityTracker() {

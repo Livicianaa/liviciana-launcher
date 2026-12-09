@@ -9,11 +9,17 @@ import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.fonts.Font
+import android.graphics.fonts.FontFamily
+import android.graphics.fonts.FontStyle
 import android.media.MediaPlayer
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -23,9 +29,12 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -36,6 +45,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
+import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -84,16 +95,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var touchSlop = 0
     private var swipeThresholdPx = 0
     private var minFlingVelocity = 0
+    private var glanceFlingVelocity = 0f
     private var downX = 0f
     private var downY = 0f
     private var draggingVertically = false
     private var draggingHorizontally = false
+    private var draggingGlanceOpen = false
+    private var draggingControlCenterOpen = false
     private var swipeHandled = false
     private var drawerDownAtTop = true
     private var drawerDownInHeader = false
     private var drawerDownInIndex = false
+    private var homeVelocityTracker: VelocityTracker? = null
 
     private var lastBatteryPercent = -1
+    private var isBatteryCharging = false
     private var indexLetters: List<String> = emptyList()
     private var indexPositions: Map<String, Int> = emptyMap()
     private var activeIndexPos = -1
@@ -103,11 +119,23 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private val timeAndBatteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {
-                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-                if (level >= 0 && scale > 0) {
-                    lastBatteryPercent = (level * 100) / scale
+            when (intent?.action) {
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                    if (level >= 0 && scale > 0) {
+                        lastBatteryPercent = (level * 100) / scale
+                    }
+                    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                    val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                    isBatteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                        (status == BatteryManager.BATTERY_STATUS_FULL && plugged != 0)
+                }
+                Intent.ACTION_POWER_CONNECTED -> {
+                    isBatteryCharging = true
+                }
+                Intent.ACTION_POWER_DISCONNECTED -> {
+                    isBatteryCharging = false
                 }
             }
             updateClockAndDate()
@@ -134,6 +162,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val density = resources.displayMetrics.density
         swipeThresholdPx = (48f * density).toInt()
         minFlingVelocity = (120f * density).toInt()
+        glanceFlingVelocity = 400f * density
 
         setupEdgeToEdge()
         setupTypographyAndDecor()
@@ -146,6 +175,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         registerPackageReceiver()
         ensureDefaultVideoAndPrepare()
         loadAppsAsync(autoSeed = true)
+        readBatteryState()
         updateClockAndDate()
     }
 
@@ -159,6 +189,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        draggingGlanceOpen = false
+        draggingControlCenterOpen = false
+        draggingVertically = false
+        draggingHorizontally = false
+        recycleHomeVelocityTracker()
         if (controlCenterView.visibility == View.VISIBLE) {
             controlCenterView.hide()
         }
@@ -173,7 +208,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
+        applySystemBarsVisibility()
         registerTimeReceiver()
+        readBatteryState()
         updateClockAndDate()
         refreshFavoritesAndDrawer()
 
@@ -190,6 +227,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 }
             } catch (_: Exception) {
             }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applySystemBarsVisibility()
         }
     }
 
@@ -216,6 +260,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        recycleHomeVelocityTracker()
         unregisterTimeReceiver()
         unregisterPackageReceiver()
         stopAndReleaseVideo()
@@ -225,49 +270,118 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (isOverlayOpen()) {
+        if (!draggingGlanceOpen && !draggingControlCenterOpen && isOverlayOpen()) {
             draggingVertically = false
             draggingHorizontally = false
+            recycleHomeVelocityTracker()
             return super.dispatchTouchEvent(ev)
         }
         if (!isDrawerOpen) {
-            homeGestureDetector.onTouchEvent(ev)
+            if (!draggingGlanceOpen && !draggingControlCenterOpen) {
+                homeGestureDetector.onTouchEvent(ev)
+            }
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     draggingVertically = false
                     draggingHorizontally = false
+                    draggingGlanceOpen = false
+                    draggingControlCenterOpen = false
                     swipeHandled = false
-                    downX = ev.x
-                    downY = ev.y
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    recycleHomeVelocityTracker()
+                    homeVelocityTracker = VelocityTracker.obtain()
+                    addHomeRawMovement(ev)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.x - downX
-                    val dy = ev.y - downY
+                    addHomeRawMovement(ev)
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
                     if (!draggingVertically && !draggingHorizontally) {
                         if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
                             draggingVertically = true
                             val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
                             super.dispatchTouchEvent(cancel)
                             cancel.recycle()
+                            if (dy > 0f && isInTopRightControlZone(downX, downY)) {
+                                draggingControlCenterOpen = true
+                                beginInteractiveControlCenterOpen()
+                                updateInteractiveControlCenterOpen(dy)
+                            }
                             return true
                         } else if (abs(dx) > touchSlop && abs(dx) > abs(dy)) {
                             draggingHorizontally = true
                             val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
                             super.dispatchTouchEvent(cancel)
                             cancel.recycle()
+                            if (dx < 0f && controlCenterView.visibility != View.VISIBLE) {
+                                draggingGlanceOpen = true
+                                glanceView.beginInteractiveOpen()
+                                updateHomeAlphaForGlanceDrag(dx)
+                                glanceView.updateInteractiveOpen(dx)
+                            }
                             return true
                         }
+                    }
+                    if (draggingGlanceOpen) {
+                        updateHomeAlphaForGlanceDrag(dx)
+                        glanceView.updateInteractiveOpen(dx)
+                        return true
+                    }
+                    if (draggingControlCenterOpen) {
+                        updateInteractiveControlCenterOpen(dy)
+                        return true
                     }
                     if (draggingVertically || draggingHorizontally) return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    addHomeRawMovement(ev)
+                    homeVelocityTracker?.computeCurrentVelocity(1000)
+                    val vx = homeVelocityTracker?.xVelocity ?: 0f
+                    val vy = homeVelocityTracker?.yVelocity ?: 0f
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    recycleHomeVelocityTracker()
+
+                    if (draggingGlanceOpen) {
+                        draggingGlanceOpen = false
+                        draggingHorizontally = false
+                        val w = currentScreenWidth().toFloat()
+                        val shouldOpen = ev.actionMasked == MotionEvent.ACTION_UP &&
+                            vx < glanceFlingVelocity &&
+                            (-dx >= w * 0.30f || vx <= -glanceFlingVelocity)
+                        if (shouldOpen) {
+                            setHomeContentHidden(true)
+                            glanceView.finishInteractiveOpen()
+                        } else {
+                            setHomeContentHidden(false)
+                            glanceView.cancelInteractiveOpen()
+                        }
+                        return true
+                    }
+
+                    if (draggingControlCenterOpen) {
+                        draggingControlCenterOpen = false
+                        draggingVertically = false
+                        val shouldOpen = ev.actionMasked == MotionEvent.ACTION_UP &&
+                            vy > -glanceFlingVelocity &&
+                            (dy >= swipeThresholdPx || vy >= glanceFlingVelocity)
+                        if (shouldOpen) {
+                            finishInteractiveControlCenterOpen()
+                        } else {
+                            cancelInteractiveControlCenterOpen()
+                        }
+                        return true
+                    }
+
                     if (ev.actionMasked == MotionEvent.ACTION_UP && !swipeHandled) {
-                        val dx = ev.x - downX
-                        val dy = ev.y - downY
                         if (draggingVertically && abs(dy) > swipeThresholdPx && abs(dy) > abs(dx)) {
                             swipeHandled = true
                             if (dy < 0) openDrawer() else handleSwipeDown(downX, downY)
-                        } else if (draggingHorizontally && abs(dx) > swipeThresholdPx && abs(dx) > abs(dy)) {
+                        } else if (!draggingVertically && !draggingHorizontally &&
+                            dx < -touchSlop && abs(dx) > abs(dy) &&
+                            (-dx >= currentScreenWidth() * 0.30f || vx <= -glanceFlingVelocity)
+                        ) {
                             swipeHandled = true
                             openGlance()
                         }
@@ -324,26 +438,70 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         return super.dispatchTouchEvent(ev)
     }
 
-    private fun setupEdgeToEdge() {
+    private fun applySystemBarsVisibility() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.statusBars())
+            show(WindowInsetsCompat.Type.navigationBars())
         }
+    }
+
+    private fun setupEdgeToEdge() {
+        applySystemBarsVisibility()
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
-            val sys = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
+            val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val cutoutInsets = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val statusIgnored = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val screenW = currentScreenWidth()
+
+            var startPad = dp(22)
+            var endPad = dp(22)
+            var statusTopPad = dp(4)
+            var effectiveTop = maxOf(statusIgnored.top, cutoutInsets.top, dp(28))
+
+            val displayCutout = insets.displayCutout
+            if (displayCutout != null && cutoutInsets.top > 0) {
+                var wideTopCutout = false
+                for (rect in displayCutout.boundingRects) {
+                    if (rect.top <= cutoutInsets.top) {
+                        if (rect.width() > screenW * 0.6f) {
+                            wideTopCutout = true
+                        } else if (rect.left < screenW / 3 && rect.right < screenW / 2) {
+                            startPad = maxOf(startPad, rect.right + dp(8))
+                        } else if (rect.right > (screenW * 2) / 3 && rect.left > screenW / 2) {
+                            endPad = maxOf(endPad, screenW - rect.left + dp(8))
+                        }
+                    }
+                }
+                if (wideTopCutout) {
+                    statusTopPad = cutoutInsets.top + dp(4)
+                    effectiveTop = cutoutInsets.top + dp(28)
+                }
+            }
+
+            binding.statusBar.minimumHeight = effectiveTop
+            binding.statusBar.setPadding(startPad, statusTopPad, endPad, dp(4))
+
             binding.home.root.setPadding(
                 dp(22),
-                sys.top + dp(44),
+                effectiveTop + dp(44),
                 dp(22),
-                sys.bottom + dp(14)
+                nav.bottom + dp(14)
             )
             binding.drawer.drawerContent.setPadding(
                 0,
-                sys.top + dp(12),
+                effectiveTop + dp(12),
                 0,
                 0
             )
@@ -351,15 +509,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 dp(20),
                 0,
                 dp(32),
-                maxOf(sys.bottom, ime.bottom) + dp(16)
+                maxOf(nav.bottom, ime.bottom) + dp(16)
             )
             val indexLp = binding.drawer.alphabetIndex.layoutParams as? ViewGroup.MarginLayoutParams
             if (indexLp != null) {
-                indexLp.topMargin = sys.top + dp(68)
-                indexLp.bottomMargin = maxOf(sys.bottom, ime.bottom) + dp(16)
+                indexLp.topMargin = effectiveTop + dp(68)
+                indexLp.bottomMargin = maxOf(nav.bottom, ime.bottom) + dp(16)
                 binding.drawer.alphabetIndex.layoutParams = indexLp
             }
-            insets
+
+            WindowInsetsCompat.Builder(insets)
+                .setInsets(
+                    WindowInsetsCompat.Type.statusBars(),
+                    Insets.of(statusIgnored.left, effectiveTop, statusIgnored.right, statusIgnored.bottom)
+                )
+                .build()
         }
     }
 
@@ -367,6 +531,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         binding.home.clock.typeface = Fonts.clock(this)
         binding.home.date.typeface = Fonts.title(this)
         binding.drawer.search.typeface = Fonts.body(this)
+
+        val statusTypeface = loadInterSemiBold()
+        binding.statusClock.typeface = statusTypeface
+        binding.statusBattery.typeface = statusTypeface
+        binding.statusCharging.setImageDrawable(createChargingIconDrawable())
 
         binding.home.homeIndicator.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -526,23 +695,24 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     velocityX: Float,
                     velocityY: Float
                 ): Boolean {
-                    if (isDrawerOpen || isOverlayOpen() || swipeHandled || e1 == null) return false
-                    val dy = e2.y - e1.y
-                    val dx = e2.x - e1.x
+                    if (isDrawerOpen || isOverlayOpen() || swipeHandled ||
+                        draggingGlanceOpen || draggingControlCenterOpen || e1 == null
+                    ) {
+                        return false
+                    }
+                    val dy = e2.rawY - e1.rawY
+                    val dx = e2.rawX - e1.rawX
                     if (abs(dy) > abs(dx) && (abs(dy) > swipeThresholdPx || abs(velocityY) > minFlingVelocity)) {
                         swipeHandled = true
-                        if (dy < 0) openDrawer() else handleSwipeDown(e1.x, e1.y)
-                        return true
-                    }
-                    if (abs(dx) > abs(dy) && (abs(dx) > swipeThresholdPx || abs(velocityX) > minFlingVelocity)) {
-                        swipeHandled = true
-                        openGlance()
+                        if (dy < 0) openDrawer() else handleSwipeDown(e1.rawX, e1.rawY)
                         return true
                     }
                     return false
                 }
             }
-        )
+        ).apply {
+            setIsLongpressEnabled(false)
+        }
 
         binding.home.root.setOnLongClickListener {
             if (!isDrawerOpen && !isOverlayOpen() && !draggingVertically && !draggingHorizontally) {
@@ -554,10 +724,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun isInTopRightControlZone(x: Float, y: Float): Boolean {
+        val screenWidth = currentScreenWidth()
+        val screenHeight = currentScreenHeight()
+        return y <= screenHeight * TOP_SWIPE_ZONE_RATIO && x >= screenWidth / 2f
+    }
+
     private fun handleSwipeDown(startX: Float, startY: Float) {
-        val screenWidth = binding.root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val screenHeight = binding.root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-        if (startY <= screenHeight * 0.15f) {
+        val screenWidth = currentScreenWidth()
+        val screenHeight = currentScreenHeight()
+        if (startY <= screenHeight * TOP_SWIPE_ZONE_RATIO) {
             if (startX < screenWidth / 2f) {
                 openNotifications()
             } else {
@@ -576,13 +752,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             visibility = View.GONE
             onClosed = { setHomeContentHidden(false) }
         }
-        binding.root.addView(glanceView, fullParams)
+        binding.overlayContainer.addView(glanceView, fullParams)
 
         controlCenterView = ControlCenterView(this).apply {
             visibility = View.GONE
             onClosed = { setHomeContentHidden(false) }
         }
-        binding.root.addView(
+        binding.overlayContainer.addView(
             controlCenterView,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -974,14 +1150,27 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private fun updateClockAndDate() {
         val now = Date()
-        binding.home.clock.text = clockFormat.format(now)
+        val timeText = clockFormat.format(now)
+        binding.home.clock.text = timeText
+        binding.statusClock.text = timeText
         val dateText = formatTurkishDate(now)
-        val battery = readBatteryPercent()
+        if (lastBatteryPercent !in 0..100) {
+            readBatteryState()
+        }
+        val battery = lastBatteryPercent
         binding.home.date.text = if (battery in 0..100) {
             "$dateText \u00B7 $battery%"
         } else {
             dateText
         }
+        if (battery in 0..100) {
+            binding.statusBattery.text = "$battery%"
+            binding.statusBattery.visibility = View.VISIBLE
+        } else {
+            binding.statusBattery.text = ""
+            binding.statusBattery.visibility = View.GONE
+        }
+        binding.statusCharging.visibility = if (isBatteryCharging) View.VISIBLE else View.GONE
     }
 
     private fun formatTurkishDate(date: Date): String {
@@ -994,33 +1183,116 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
     }
 
-    private fun readBatteryPercent(): Int {
-        if (lastBatteryPercent in 0..100) return lastBatteryPercent
-        val bm = getSystemService(BATTERY_SERVICE) as? BatteryManager
-        val capacity = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        if (capacity in 0..100) {
-            lastBatteryPercent = capacity
-            return capacity
-        }
+    private fun readBatteryState() {
         val sticky = ContextCompat.registerReceiver(
             this,
             null,
             IntentFilter(Intent.ACTION_BATTERY_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-        if (level >= 0 && scale > 0) {
-            lastBatteryPercent = (level * 100) / scale
-            return lastBatteryPercent
+        if (sticky != null) {
+            val level = sticky.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = sticky.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) {
+                lastBatteryPercent = (level * 100) / scale
+            }
+            val status = sticky.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            val plugged = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+            isBatteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                (status == BatteryManager.BATTERY_STATUS_FULL && plugged != 0)
+            return
         }
-        return -1
+        val bm = getSystemService(BATTERY_SERVICE) as? BatteryManager ?: return
+        val capacity = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (capacity in 0..100) {
+            lastBatteryPercent = capacity
+        }
+        isBatteryCharging = bm.isCharging
+    }
+
+    private fun beginInteractiveControlCenterOpen() {
+        if (isDrawerOpen || glanceView.visibility == View.VISIBLE) return
+        controlCenterView.show()
+        controlCenterView.findViewById<View>(R.id.ccScrim)?.let { scrim ->
+            scrim.animate().cancel()
+            scrim.alpha = 0f
+        }
+        controlCenterView.findViewById<View>(R.id.ccContent)?.let { content ->
+            content.animate().cancel()
+            content.alpha = 0.25f
+            content.translationY = -controlCenterDragTravel()
+        }
+    }
+
+    private fun updateInteractiveControlCenterOpen(dy: Float) {
+        val travel = controlCenterDragTravel()
+        val progress = (dy / travel).coerceIn(0f, 1f)
+        controlCenterView.findViewById<View>(R.id.ccScrim)?.alpha = progress
+        controlCenterView.findViewById<View>(R.id.ccContent)?.let { content ->
+            content.translationY = -(1f - progress) * travel
+            content.alpha = (0.25f + 0.75f * progress).coerceIn(0f, 1f)
+        }
+        binding.home.root.animate().cancel()
+        binding.home.root.alpha = (1f - progress * 1.4f).coerceIn(0f, 1f)
+    }
+
+    private fun finishInteractiveControlCenterOpen() {
+        setHomeContentHidden(true)
+        controlCenterView.findViewById<View>(R.id.ccScrim)?.let { scrim ->
+            scrim.animate().cancel()
+            scrim.animate()
+                .alpha(1f)
+                .setDuration(CONTROL_CENTER_OPEN_MS)
+                .start()
+        }
+        controlCenterView.findViewById<View>(R.id.ccContent)?.let { content ->
+            content.animate().cancel()
+            content.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(CONTROL_CENTER_OPEN_MS)
+                .setInterpolator(DecelerateInterpolator(2f))
+                .start()
+        }
+    }
+
+    private fun cancelInteractiveControlCenterOpen() {
+        setHomeContentHidden(false)
+        controlCenterView.hide()
+    }
+
+    private fun controlCenterDragTravel(): Float = dp(200).toFloat()
+
+    private fun updateHomeAlphaForGlanceDrag(dx: Float) {
+        val w = currentScreenWidth().coerceAtLeast(1).toFloat()
+        val progress = (-dx / w).coerceIn(0f, 1f)
+        binding.home.root.animate().cancel()
+        binding.home.root.alpha = (1f - progress * 1.5f).coerceIn(0f, 1f)
     }
 
     private fun openControlCenter() {
         if (isDrawerOpen || glanceView.visibility == View.VISIBLE) return
         setHomeContentHidden(true)
         controlCenterView.show()
+        controlCenterView.findViewById<View>(R.id.ccScrim)?.let { scrim ->
+            scrim.animate().cancel()
+            scrim.alpha = 0f
+            scrim.animate()
+                .alpha(1f)
+                .setDuration(CONTROL_CENTER_OPEN_MS)
+                .start()
+        }
+        controlCenterView.findViewById<View>(R.id.ccContent)?.let { content ->
+            content.animate().cancel()
+            content.alpha = 0f
+            content.translationY = -dp(96).toFloat()
+            content.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(CONTROL_CENTER_OPEN_MS)
+                .setInterpolator(DecelerateInterpolator(2f))
+                .start()
+        }
     }
 
     private fun setHomeContentHidden(hidden: Boolean) {
@@ -1046,6 +1318,26 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         glanceView.show()
     }
 
+    private fun addHomeRawMovement(ev: MotionEvent) {
+        val copy = MotionEvent.obtain(ev)
+        copy.setLocation(ev.rawX, ev.rawY)
+        homeVelocityTracker?.addMovement(copy)
+        copy.recycle()
+    }
+
+    private fun recycleHomeVelocityTracker() {
+        homeVelocityTracker?.recycle()
+        homeVelocityTracker = null
+    }
+
+    private fun currentScreenWidth(): Int {
+        return binding.root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+    }
+
+    private fun currentScreenHeight(): Int {
+        return binding.root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+    }
+
     private fun registerTimeReceiver() {
         if (timeReceiverRegistered) return
         val filter = IntentFilter().apply {
@@ -1053,6 +1345,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
         }
         ContextCompat.registerReceiver(this, timeAndBatteryReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         timeReceiverRegistered = true
@@ -1137,11 +1431,81 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun loadInterSemiBold(): Typeface {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val font = Font.Builder(resources, R.font.inter)
+                    .setWeight(600)
+                    .setSlant(FontStyle.FONT_SLANT_UPRIGHT)
+                    .setFontVariationSettings("'wght' 600")
+                    .build()
+                val family = FontFamily.Builder(font).build()
+                return Typeface.CustomFallbackBuilder(family)
+                    .setSystemFallback("sans-serif")
+                    .setStyle(FontStyle(600, FontStyle.FONT_SLANT_UPRIGHT))
+                    .build()
+            } catch (_: Exception) {
+            }
+        }
+        val base = try {
+            ResourcesCompat.getFont(this, R.font.inter)
+        } catch (_: Exception) {
+            null
+        } ?: Typeface.DEFAULT
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Typeface.create(base, 600, false)
+        } else {
+            Typeface.create(base, Typeface.BOLD)
+        }
+    }
+
+    private fun createChargingIconDrawable(): Drawable {
+        val tintColor = ContextCompat.getColor(this, R.color.fg)
+        return object : Drawable() {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = tintColor
+                style = Paint.Style.FILL
+            }
+            private val path = Path()
+
+            override fun draw(canvas: Canvas) {
+                val b = bounds
+                val w = b.width().toFloat()
+                val h = b.height().toFloat()
+                if (w <= 0f || h <= 0f) return
+                val sx = w / 24f
+                val sy = h / 24f
+                path.reset()
+                path.moveTo(b.left + 13.5f * sx, b.top + 1.5f * sy)
+                path.lineTo(b.left + 5f * sx, b.top + 13.5f * sy)
+                path.lineTo(b.left + 11.5f * sx, b.top + 13.5f * sy)
+                path.lineTo(b.left + 10.5f * sx, b.top + 22.5f * sy)
+                path.lineTo(b.left + 19f * sx, b.top + 10.5f * sy)
+                path.lineTo(b.left + 12.5f * sx, b.top + 10.5f * sy)
+                path.close()
+                canvas.drawPath(path, paint)
+            }
+
+            override fun setAlpha(alpha: Int) {
+                paint.alpha = alpha
+            }
+
+            override fun setColorFilter(colorFilter: ColorFilter?) {
+                paint.colorFilter = colorFilter
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+        }
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val APPWIDGET_HOST_ID = 1024
         private const val DEFAULT_WALLPAPER_FILE = "home_default.mp4"
+        private const val TOP_SWIPE_ZONE_RATIO = 0.12f
+        private const val CONTROL_CENTER_OPEN_MS = 200L
         private const val MENU_REMOVE_HOME = 1
         private const val MENU_MOVE_UP = 2
         private const val MENU_MOVE_DOWN = 3
