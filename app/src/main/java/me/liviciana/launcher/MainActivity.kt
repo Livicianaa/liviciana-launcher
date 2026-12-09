@@ -301,6 +301,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (ev.rawY < resources.displayMetrics.density * 32f) {
+                        suppressTransientStatusBar()
+                    }
                     draggingVertically = false
                     draggingHorizontally = false
                     draggingGlanceOpen = false
@@ -473,6 +476,19 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             hide(WindowInsetsCompat.Type.statusBars())
             show(WindowInsetsCompat.Type.navigationBars())
         }
+    }
+
+    private val restoreCustomStatusBar = Runnable {
+        if (lastSystemStatusBarVisible != true) {
+            binding.statusBar.animate().alpha(1f).setDuration(STATUS_BAR_FADE_MS).start()
+        }
+    }
+
+    private fun suppressTransientStatusBar() {
+        binding.statusBar.removeCallbacks(restoreCustomStatusBar)
+        binding.statusBar.animate().cancel()
+        binding.statusBar.alpha = 0f
+        binding.statusBar.postDelayed(restoreCustomStatusBar, 3200L)
     }
 
     private fun setupEdgeToEdge() {
