@@ -406,6 +406,12 @@ class NotificationPanelView @JvmOverloads constructor(
                 target: RecyclerView.ViewHolder
             ): Boolean = false
 
+            override fun getSwipeDirs(rv: RecyclerView, viewHolder: RecyclerView.ViewHolder): Int {
+                val pos = viewHolder.bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION || adapter.itemAt(pos)?.clearable != true) return 0
+                return super.getSwipeDirs(rv, viewHolder)
+            }
+
             override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
                 val pos = viewHolder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return
@@ -592,7 +598,8 @@ class NotificationPanelView @JvmOverloads constructor(
                         notification.smallIcon
                     } catch (_: Throwable) {
                         null
-                    }
+                    },
+                    clearable = sbn.isClearable
                 )
             )
         }
@@ -601,11 +608,7 @@ class NotificationPanelView @JvmOverloads constructor(
 
     private fun isExcluded(sbn: StatusBarNotification): Boolean {
         val notification = sbn.notification ?: return true
-        if (sbn.isOngoing || !sbn.isClearable) return true
-        val flags = notification.flags
-        if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) return true
-        if ((flags and Notification.FLAG_FOREGROUND_SERVICE) != 0) return true
-        if ((flags and Notification.FLAG_NO_CLEAR) != 0) return true
+        if (sbn.packageName == context.packageName) return true
         if (notification.category == Notification.CATEGORY_TRANSPORT) return true
         val extras = notification.extras
         if (extras != null) {
@@ -778,7 +781,8 @@ class NotificationPanelView @JvmOverloads constructor(
         val timeText: String,
         val contentIntent: PendingIntent?,
         val autoCancel: Boolean,
-        val smallIcon: Icon?
+        val smallIcon: Icon?,
+        val clearable: Boolean
     )
 
     private inner class NotificationAdapter(
@@ -795,6 +799,8 @@ class NotificationPanelView @JvmOverloads constructor(
             items.addAll(newItems)
             notifyDataSetChanged()
         }
+
+        fun itemAt(position: Int): NotificationItem? = items.getOrNull(position)
 
         fun removeAt(position: Int): NotificationItem? {
             if (position !in 0 until items.size) return null

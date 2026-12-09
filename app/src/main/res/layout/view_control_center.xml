@@ -459,6 +459,7 @@
 
             <View
                 android:id="@+id/ccHandle"
+            android:visibility="invisible"
                 android:layout_width="44dp"
                 android:layout_height="4dp"
                 android:layout_marginTop="24dp"

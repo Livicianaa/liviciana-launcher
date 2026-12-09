@@ -108,6 +108,7 @@
 
         <View
             android:id="@+id/notifHandle"
+            android:visibility="invisible"
             android:layout_width="44dp"
             android:layout_height="4dp"
             android:layout_gravity="center_horizontal"
