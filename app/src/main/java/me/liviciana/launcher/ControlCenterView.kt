@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -22,6 +23,7 @@ import android.graphics.drawable.Drawable
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.location.LocationManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -61,6 +63,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.ImageViewCompat
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 class ControlCenterView @JvmOverloads constructor(
     context: Context,
@@ -77,8 +80,11 @@ class ControlCenterView @JvmOverloads constructor(
     private val mediaListenerComponent = ComponentName(context, MediaListenerService::class.java)
 
     private val scrim: View
+    private val backdrop: ImageView
+    private val scrimDim: View
     private val content: ScrollView
     private val grid: View
+    private val statusHeader: StatusHeaderView
 
     private val btnAirplane: ImageButton
     private val btnMobileData: ImageButton
@@ -95,19 +101,43 @@ class ControlCenterView @JvmOverloads constructor(
 
     private val btnRotation: ImageButton
     private val btnSilent: ImageButton
-    private val btnDnd: ImageButton
+    private val btnLocation: ImageButton
+    private val btnCamera: ImageButton
 
     private val brightnessSlider: VerticalSliderView
     private val volumeSlider: VerticalSliderView
 
+    private val pillDnd: View
+    private val dndIconCircle: View
+    private val dndIcon: ImageView
+    private val dndTitle: TextView
+    private val dndSubtitle: TextView
     private val btnFlashlight: ImageButton
     private val btnTimer: ImageButton
-    private val btnCalculator: ImageButton
-    private val btnCamera: ImageButton
 
-    private val btnLocation: ImageButton
+    private val pillWifi: View
+    private val pillWifiIcon: ImageView
+    private val pillWifiTitle: TextView
+    private val pillWifiSubtitle: TextView
+
+    private val pillBluetooth: View
+    private val pillBluetoothIcon: ImageView
+    private val pillBluetoothTitle: TextView
+    private val pillBluetoothSubtitle: TextView
+
+    private val pillMobileData: View
+    private val pillMobileDataIcon: ImageView
+    private val pillMobileDataTitle: TextView
+    private val pillMobileDataSubtitle: TextView
+
+    private val pillHotspot: View
+    private val hotspotIcon: ImageView
+    private val hotspotTitle: TextView
+    private val hotspotSubtitle: TextView
+
+    private val btnCalculator: ImageButton
     private val btnCast: ImageButton
-    private val btnHotspot: ImageButton
+    private val btnDisplay: ImageButton
     private val btnSettings: ImageButton
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -123,7 +153,7 @@ class ControlCenterView @JvmOverloads constructor(
     private var stateReceiverRegistered = false
     private var sessionListenerRegistered = false
     private var activeMediaController: MediaController? = null
-    private var pendingTileButton: ImageButton? = null
+    private var pendingTileButton: View? = null
     private val delayedConnectivityRefresh = Runnable {
         if (isShowing && isAttachedToWindow) {
             refreshConnectivity()
@@ -146,8 +176,11 @@ class ControlCenterView @JvmOverloads constructor(
         LayoutInflater.from(context).inflate(R.layout.view_control_center, this, true)
 
         scrim = findViewById(R.id.ccScrim)
+        backdrop = findViewById(R.id.ccBackdrop)
+        scrimDim = findViewById(R.id.ccScrimDim)
         content = findViewById(R.id.ccContent)
         grid = findViewById(R.id.ccGrid)
+        statusHeader = findViewById(R.id.ccStatusHeader)
 
         btnAirplane = findViewById(R.id.ccAirplane)
         btnMobileData = findViewById(R.id.ccMobileData)
@@ -164,19 +197,43 @@ class ControlCenterView @JvmOverloads constructor(
 
         btnRotation = findViewById(R.id.ccRotation)
         btnSilent = findViewById(R.id.ccSilent)
-        btnDnd = findViewById(R.id.ccDnd)
+        btnLocation = findViewById(R.id.ccLocation)
+        btnCamera = findViewById(R.id.ccCamera)
 
         brightnessSlider = findViewById(R.id.ccBrightnessSlider)
         volumeSlider = findViewById(R.id.ccVolumeSlider)
 
+        pillDnd = findViewById(R.id.ccDnd)
+        dndIconCircle = findViewById(R.id.ccDndIconCircle)
+        dndIcon = findViewById(R.id.ccDndIcon)
+        dndTitle = findViewById(R.id.ccDndTitle)
+        dndSubtitle = findViewById(R.id.ccDndSubtitle)
         btnFlashlight = findViewById(R.id.ccFlashlight)
         btnTimer = findViewById(R.id.ccTimer)
-        btnCalculator = findViewById(R.id.ccCalculator)
-        btnCamera = findViewById(R.id.ccCamera)
 
-        btnLocation = findViewById(R.id.ccLocation)
+        pillWifi = findViewById(R.id.ccPillWifi)
+        pillWifiIcon = findViewById(R.id.ccPillWifiIcon)
+        pillWifiTitle = findViewById(R.id.ccPillWifiTitle)
+        pillWifiSubtitle = findViewById(R.id.ccPillWifiSubtitle)
+
+        pillBluetooth = findViewById(R.id.ccPillBluetooth)
+        pillBluetoothIcon = findViewById(R.id.ccPillBluetoothIcon)
+        pillBluetoothTitle = findViewById(R.id.ccPillBluetoothTitle)
+        pillBluetoothSubtitle = findViewById(R.id.ccPillBluetoothSubtitle)
+
+        pillMobileData = findViewById(R.id.ccPillMobileData)
+        pillMobileDataIcon = findViewById(R.id.ccPillMobileDataIcon)
+        pillMobileDataTitle = findViewById(R.id.ccPillMobileDataTitle)
+        pillMobileDataSubtitle = findViewById(R.id.ccPillMobileDataSubtitle)
+
+        pillHotspot = findViewById(R.id.ccHotspot)
+        hotspotIcon = findViewById(R.id.ccHotspotIcon)
+        hotspotTitle = findViewById(R.id.ccHotspotTitle)
+        hotspotSubtitle = findViewById(R.id.ccHotspotSubtitle)
+
+        btnCalculator = findViewById(R.id.ccCalculator)
         btnCast = findViewById(R.id.ccCast)
-        btnHotspot = findViewById(R.id.ccHotspot)
+        btnDisplay = findViewById(R.id.ccDisplay)
         btnSettings = findViewById(R.id.ccSettings)
 
         visibility = View.GONE
@@ -200,8 +257,26 @@ class ControlCenterView @JvmOverloads constructor(
         setupInsets()
         setupSliders()
         setupClicks()
+        applyBackdrop()
         torchCameraId = findTorchCameraId()
+        grid.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitGridToViewport() }
+        content.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitGridToViewport() }
     }
+
+    private fun fitGridToViewport() {
+        val available = content.height - content.paddingTop - content.paddingBottom
+        val needed = grid.height
+        val scale = if (available > 0 && needed > available) available.toFloat() / needed else 1f
+        if (grid.scaleY != scale) {
+            grid.pivotX = grid.width / 2f
+            grid.pivotY = 0f
+            grid.scaleX = scale
+            grid.scaleY = scale
+        }
+        if (scale < 1f && content.scrollY != 0) content.scrollTo(0, 0)
+    }
+
+    private fun canContentScrollDown(): Boolean = grid.scaleY >= 1f && content.canScrollVertically(1)
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -214,10 +289,16 @@ class ControlCenterView @JvmOverloads constructor(
                     )
                     when (state) {
                         WifiManager.WIFI_STATE_ENABLED, WifiManager.WIFI_STATE_ENABLING ->
-                            applyConnState(btnWifi, true, R.drawable.cc_conn_btn_blue_on)
+                            applyWifiState(true)
                         WifiManager.WIFI_STATE_DISABLED, WifiManager.WIFI_STATE_DISABLING ->
-                            applyConnState(btnWifi, false, R.drawable.cc_conn_btn_blue_on)
+                            applyWifiState(false)
                     }
+                }
+                WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
+                    applyWifiState(isWifiEnabled())
+                }
+                ACTION_WIFI_AP_STATE_CHANGED -> {
+                    applyHotspotState(isHotspotEnabled())
                 }
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     val state = intent.getIntExtra(
@@ -226,27 +307,23 @@ class ControlCenterView @JvmOverloads constructor(
                     )
                     when (state) {
                         BluetoothAdapter.STATE_ON, BluetoothAdapter.STATE_TURNING_ON ->
-                            applyConnState(btnBluetooth, true, R.drawable.cc_conn_btn_blue_on)
+                            applyBluetoothState(true)
                         BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF ->
-                            applyConnState(btnBluetooth, false, R.drawable.cc_conn_btn_blue_on)
+                            applyBluetoothState(false)
                     }
+                }
+                BluetoothDevice.ACTION_ACL_CONNECTED,
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    applyBluetoothState(isBluetoothEnabled())
                 }
                 Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
                     val airplaneOn = isAirplaneModeOn()
                     applyConnState(btnAirplane, airplaneOn, R.drawable.cc_conn_btn_airplane_on)
-                    applyConnState(
-                        btnMobileData,
-                        !airplaneOn && isMobileDataEnabled(),
-                        R.drawable.cc_conn_btn_cellular_on
-                    )
+                    applyMobileDataState(!airplaneOn && isMobileDataEnabled())
                 }
                 ACTION_CONNECTIVITY_CHANGE -> {
                     val airplaneOn = isAirplaneModeOn()
-                    applyConnState(
-                        btnMobileData,
-                        !airplaneOn && isMobileDataEnabled(),
-                        R.drawable.cc_conn_btn_cellular_on
-                    )
+                    applyMobileDataState(!airplaneOn && isMobileDataEnabled())
                 }
                 AudioManager.RINGER_MODE_CHANGED_ACTION,
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
@@ -318,7 +395,9 @@ class ControlCenterView @JvmOverloads constructor(
     }
 
     fun show() {
+        applyBackdrop()
         if (isShowing) {
+            statusHeader.refresh()
             refreshAllStates()
             return
         }
@@ -347,6 +426,7 @@ class ControlCenterView @JvmOverloads constructor(
             .setInterpolator(DecelerateInterpolator(2f))
             .start()
 
+        statusHeader.startListening()
         registerStateReceiver()
         registerTorchCallback()
         registerMediaSessionListener()
@@ -396,6 +476,7 @@ class ControlCenterView @JvmOverloads constructor(
         recycleVelocityTracker()
         clearPendingTileVisual()
         stopRefreshLoop()
+        statusHeader.stopListening()
         unregisterStateReceiver()
         unregisterTorchCallback()
         unregisterMediaSessionListener()
@@ -427,6 +508,26 @@ class ControlCenterView @JvmOverloads constructor(
             .start()
     }
 
+    private fun hideImmediate() {
+        if (!isShowing) return
+        isShowing = false
+        swipingUp = false
+        recycleVelocityTracker()
+        clearPendingTileVisual()
+        stopRefreshLoop()
+        statusHeader.stopListening()
+        unregisterStateReceiver()
+        unregisterTorchCallback()
+        unregisterMediaSessionListener()
+        scrim.animate().cancel()
+        content.animate().cancel()
+        visibility = View.GONE
+        content.translationY = 0f
+        scrim.alpha = 1f
+        content.alpha = 1f
+        onClosed?.invoke()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (isShowing) {
@@ -439,6 +540,7 @@ class ControlCenterView @JvmOverloads constructor(
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus && isShowing) {
             requestFocus()
+            statusHeader.refresh()
             refreshAllStates()
         }
     }
@@ -477,7 +579,7 @@ class ControlCenterView @JvmOverloads constructor(
                 addRawMovement(ev)
                 val dx = ev.rawX - swipeDownX
                 val dy = ev.rawY - swipeDownY
-                if (dy < -touchSlop && abs(dy) > abs(dx) && !content.canScrollVertically(1)) {
+                if (dy < -touchSlop && abs(dy) > abs(dx) && !canContentScrollDown()) {
                     swipingUp = true
                     swipeOriginY = ev.rawY
                     return true
@@ -532,6 +634,7 @@ class ControlCenterView @JvmOverloads constructor(
         swipingUp = false
         clearPendingTileVisual()
         stopRefreshLoop()
+        statusHeader.stopListening()
         unregisterStateReceiver()
         unregisterTorchCallback()
         unregisterMediaSessionListener()
@@ -553,10 +656,35 @@ class ControlCenterView @JvmOverloads constructor(
             .start()
     }
 
+    private fun applyBackdrop() {
+        val bmp = WallpaperSync.loadBackdrop(context)
+        if (bmp != null) {
+            backdrop.setImageBitmap(bmp)
+            backdrop.visibility = View.VISIBLE
+            scrimDim.setBackgroundColor(COLOR_SCRIM_WITH_BACKDROP)
+        } else {
+            backdrop.setImageDrawable(null)
+            backdrop.visibility = View.GONE
+            scrimDim.setBackgroundColor(COLOR_SCRIM_SOLID)
+        }
+    }
+
     private fun setupTypographyAndArt() {
-        mediaTitle.typeface = Fonts.title(context)
-        mediaArtist.typeface = Fonts.body(context)
-        val radius = dp(10).toFloat()
+        val titleTypeface = Fonts.title(context)
+        val bodyTypeface = Fonts.body(context)
+        mediaTitle.typeface = titleTypeface
+        mediaArtist.typeface = bodyTypeface
+        dndTitle.typeface = titleTypeface
+        dndSubtitle.typeface = bodyTypeface
+        pillWifiTitle.typeface = titleTypeface
+        pillWifiSubtitle.typeface = bodyTypeface
+        pillBluetoothTitle.typeface = titleTypeface
+        pillBluetoothSubtitle.typeface = bodyTypeface
+        pillMobileDataTitle.typeface = titleTypeface
+        pillMobileDataSubtitle.typeface = bodyTypeface
+        hotspotTitle.typeface = titleTypeface
+        hotspotSubtitle.typeface = bodyTypeface
+        val radius = dp(12).toFloat()
         mediaArt.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setRoundRect(0, 0, view.width, view.height, radius)
@@ -566,7 +694,7 @@ class ControlCenterView @JvmOverloads constructor(
     }
 
     private fun setupInsets() {
-        val initialTop = getSystemStatusBarHeight() + dp(12)
+        val initialTop = getSystemStatusBarHeight()
         grid.setPadding(dp(18), initialTop, dp(18), dp(20))
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
             val sys = insets.getInsets(
@@ -576,7 +704,7 @@ class ControlCenterView @JvmOverloads constructor(
             val topInset = maxOf(sys.top, statusIgnored.top, getSystemStatusBarHeight())
             grid.setPadding(
                 dp(18),
-                topInset + dp(12),
+                topInset,
                 dp(18),
                 sys.bottom + dp(16)
             )
@@ -629,7 +757,7 @@ class ControlCenterView @JvmOverloads constructor(
         setInteractiveClick(btnAirplane) { toggleAirplaneMode() }
         setInteractiveLongClick(btnAirplane) { openAirplaneSettings() }
 
-        setInteractiveClick(btnMobileData) { toggleMobileData() }
+        setInteractiveClick(btnMobileData) { toggleMobileData(btnMobileData) }
         setInteractiveLongClick(btnMobileData) { openMobileDataPanel() }
 
         setInteractiveClick(btnWifi) { toggleWifi() }
@@ -657,30 +785,44 @@ class ControlCenterView @JvmOverloads constructor(
         setInteractiveClick(btnRotation) { toggleRotationLock() }
         setInteractiveClick(btnSilent) { toggleSilentMode() }
         setInteractiveLongClick(btnSilent) {
-            launchIntent(Intent(Settings.ACTION_SOUND_SETTINGS), closeAfter = false)
+            launchIntent(Intent(Settings.ACTION_SOUND_SETTINGS), closeAfter = true)
         }
-        setInteractiveClick(btnDnd) { toggleDnd() }
-        setInteractiveLongClick(btnDnd) {
-            if (!launchIntent(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS), closeAfter = false)) {
-                launchIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), closeAfter = false)
-            }
-        }
-
-        setInteractiveClick(btnFlashlight) { toggleFlashlight() }
-        setInteractiveClick(btnTimer) { openTimer() }
-        setInteractiveClick(btnCalculator) { openCalculator() }
-        setInteractiveClick(btnCamera) { openCamera() }
-
         setInteractiveClick(btnLocation) { toggleLocation() }
         setInteractiveLongClick(btnLocation) {
-            launchIntent(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), closeAfter = false)
+            launchIntent(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), closeAfter = true)
         }
+        setInteractiveClick(btnCamera) { openCamera() }
+
+        setInteractiveClick(pillDnd) { toggleDnd() }
+        setInteractiveLongClick(pillDnd) {
+            if (!launchIntent(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS), closeAfter = true)) {
+                launchIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), closeAfter = true)
+            }
+        }
+        setInteractiveClick(btnFlashlight) { toggleFlashlight() }
+        setInteractiveClick(btnTimer) { openTimer() }
+
+        setInteractiveClick(pillWifi) { toggleWifi() }
+        setInteractiveLongClick(pillWifi) { openWifiPanel() }
+
+        setInteractiveClick(pillBluetooth) { toggleBluetooth() }
+        setInteractiveLongClick(pillBluetooth) { openBluetoothSettings() }
+
+        setInteractiveClick(pillMobileData) { toggleMobileData(pillMobileData) }
+        setInteractiveLongClick(pillMobileData) { openMobileDataPanel() }
+
+        setInteractiveClick(pillHotspot) { openHotspot() }
+        setInteractiveLongClick(pillHotspot) { openHotspot() }
+
+        setInteractiveClick(btnCalculator) { openCalculator() }
         setInteractiveClick(btnCast) {
             if (!launchIntent(Intent(Settings.ACTION_CAST_SETTINGS), closeAfter = true)) {
                 launchIntent(Intent(Settings.ACTION_DISPLAY_SETTINGS), closeAfter = true)
             }
         }
-        setInteractiveClick(btnHotspot) { openHotspot() }
+        setInteractiveClick(btnDisplay) {
+            launchIntent(Intent(Settings.ACTION_DISPLAY_SETTINGS), closeAfter = true)
+        }
         setInteractiveClick(btnSettings) {
             launchIntent(Intent(Settings.ACTION_SETTINGS), closeAfter = true)
         }
@@ -740,7 +882,11 @@ class ControlCenterView @JvmOverloads constructor(
         if (stateReceiverRegistered) return
         val filter = IntentFilter().apply {
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+            addAction(ACTION_WIFI_AP_STATE_CHANGED)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
             addAction(ACTION_CONNECTIVITY_CHANGE)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
@@ -834,13 +980,11 @@ class ControlCenterView @JvmOverloads constructor(
     private fun refreshConnectivity() {
         val airplaneOn = isAirplaneModeOn()
         applyConnState(btnAirplane, airplaneOn, R.drawable.cc_conn_btn_airplane_on)
-        applyConnState(
-            btnMobileData,
-            !airplaneOn && isMobileDataEnabled(),
-            R.drawable.cc_conn_btn_cellular_on
-        )
-        applyConnState(btnWifi, isWifiEnabled(), R.drawable.cc_conn_btn_blue_on)
-        applyConnState(btnBluetooth, isBluetoothEnabled(), R.drawable.cc_conn_btn_blue_on)
+        applyMobileDataState(!airplaneOn && isMobileDataEnabled())
+        applyWifiState(isWifiEnabled())
+        applyBluetoothState(isBluetoothEnabled())
+        applyHotspotState(isHotspotEnabled())
+        statusHeader.refreshConnectivity()
     }
 
     private fun refreshMedia() {
@@ -848,7 +992,6 @@ class ControlCenterView @JvmOverloads constructor(
         if (!hasAccess) {
             bindMediaController(null)
             mediaArt.setImageDrawable(null)
-            mediaArt.visibility = View.GONE
             mediaTitle.text = "Çalan yok"
             mediaArtist.text = "Bildirim izni ver"
             mediaArtist.visibility = View.VISIBLE
@@ -863,7 +1006,6 @@ class ControlCenterView @JvmOverloads constructor(
     private fun updateMediaUi(controller: MediaController?) {
         if (controller == null) {
             mediaArt.setImageDrawable(null)
-            mediaArt.visibility = View.GONE
             mediaTitle.text = "Çalan yok"
             mediaArtist.text = ""
             mediaArtist.visibility = View.GONE
@@ -884,10 +1026,8 @@ class ControlCenterView @JvmOverloads constructor(
         }
         if (art != null) {
             mediaArt.setImageBitmap(art)
-            mediaArt.visibility = View.VISIBLE
         } else {
             mediaArt.setImageDrawable(null)
-            mediaArt.visibility = View.GONE
         }
         val title = try {
             metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
@@ -922,11 +1062,11 @@ class ControlCenterView @JvmOverloads constructor(
     }
 
     private fun refreshSystemToggles() {
-        applyTileState(btnRotation, isRotationLocked())
+        applyRotationState(isRotationLocked())
         val silentActive = isSilentOrVibrate()
         btnSilent.setImageResource(if (silentActive) R.drawable.ic_cc_silent else R.drawable.ic_cc_ringer)
         applyTileState(btnSilent, silentActive)
-        applyTileState(btnDnd, isDndActive())
+        applyDndState(isDndActive())
         applyTileState(btnLocation, isLocationEnabled())
     }
 
@@ -942,8 +1082,8 @@ class ControlCenterView @JvmOverloads constructor(
                 maxBrightness = brightness
             }
             lastWrittenBrightness = brightness
-            val normalized = ((brightness - 1).coerceAtLeast(0)).toFloat() / (maxBrightness - 1).coerceAtLeast(1).toFloat()
-            brightnessSlider.setProgress(normalized.coerceIn(0f, 1f))
+            val linear = ((brightness - 1).coerceAtLeast(0)).toFloat() / (maxBrightness - 1).coerceAtLeast(1).toFloat()
+            brightnessSlider.setProgress(sqrt(linear.coerceIn(0f, 1f)))
         }
         refreshVolumeSlider()
     }
@@ -972,6 +1112,186 @@ class ControlCenterView @JvmOverloads constructor(
         button.setBackgroundResource(if (active) R.drawable.cc_tile_on else R.drawable.cc_tile_off)
         val iconColor = if (active) COLOR_ICON_ACTIVE else COLOR_ICON_INACTIVE
         ImageViewCompat.setImageTintList(button, ColorStateList.valueOf(iconColor))
+    }
+
+    private fun applyRotationState(active: Boolean) {
+        btnRotation.setBackgroundResource(if (active) R.drawable.cc_tile_on else R.drawable.cc_tile_off)
+        val iconColor = if (active) COLOR_ACCENT_RED else COLOR_ICON_INACTIVE
+        ImageViewCompat.setImageTintList(btnRotation, ColorStateList.valueOf(iconColor))
+    }
+
+    private fun applyPillState(
+        container: View,
+        icon: ImageView,
+        title: TextView,
+        subtitle: TextView,
+        active: Boolean,
+        activeIconColor: Int,
+        subtitleText: String
+    ) {
+        container.setBackgroundResource(if (active) R.drawable.cc_pill_on else R.drawable.cc_pill_off)
+        ImageViewCompat.setImageTintList(
+            icon,
+            ColorStateList.valueOf(if (active) activeIconColor else COLOR_ICON_INACTIVE)
+        )
+        title.setTextColor(if (active) COLOR_TEXT_ACTIVE else COLOR_TEXT_INACTIVE)
+        subtitle.setTextColor(if (active) COLOR_SUBTEXT_ACTIVE else COLOR_SUBTEXT_INACTIVE)
+        subtitle.text = subtitleText
+    }
+
+    private fun applyDndState(active: Boolean) {
+        dndIconCircle.setBackgroundResource(
+            if (active) R.drawable.cc_pill_icon_circle_on else R.drawable.cc_pill_icon_circle_off
+        )
+        applyPillState(
+            pillDnd,
+            dndIcon,
+            dndTitle,
+            dndSubtitle,
+            active,
+            COLOR_ICON_ACTIVE,
+            if (active) LABEL_ON else LABEL_OFF
+        )
+    }
+
+    private fun applyWifiState(active: Boolean) {
+        applyConnState(btnWifi, active, R.drawable.cc_conn_btn_blue_on)
+        val subtitle = if (active) getConnectedWifiSsid() ?: LABEL_ON else LABEL_OFF
+        applyPillState(
+            pillWifi,
+            pillWifiIcon,
+            pillWifiTitle,
+            pillWifiSubtitle,
+            active,
+            COLOR_ACCENT_BLUE,
+            subtitle
+        )
+    }
+
+    private fun applyBluetoothState(active: Boolean) {
+        applyConnState(btnBluetooth, active, R.drawable.cc_conn_btn_blue_on)
+        val subtitle = if (active) getConnectedBluetoothDeviceName() ?: LABEL_ON else LABEL_OFF
+        applyPillState(
+            pillBluetooth,
+            pillBluetoothIcon,
+            pillBluetoothTitle,
+            pillBluetoothSubtitle,
+            active,
+            COLOR_ACCENT_BLUE,
+            subtitle
+        )
+    }
+
+    private fun applyMobileDataState(active: Boolean) {
+        applyConnState(btnMobileData, active, R.drawable.cc_conn_btn_cellular_on)
+        applyPillState(
+            pillMobileData,
+            pillMobileDataIcon,
+            pillMobileDataTitle,
+            pillMobileDataSubtitle,
+            active,
+            COLOR_ACCENT_GREEN,
+            if (active) LABEL_ON else LABEL_OFF
+        )
+    }
+
+    private fun applyHotspotState(active: Boolean) {
+        applyPillState(
+            pillHotspot,
+            hotspotIcon,
+            hotspotTitle,
+            hotspotSubtitle,
+            active,
+            COLOR_ACCENT_GREEN,
+            if (active) LABEL_ON else LABEL_OFF
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getConnectedWifiSsid(): String? {
+        return try {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                ?: return null
+            val info = wm.connectionInfo ?: return null
+            if (info.networkId == -1) return null
+            val raw = info.ssid?.trim() ?: return null
+            if (raw.isEmpty() || raw.equals("<unknown ssid>", ignoreCase = true) || raw == "0x") {
+                return null
+            }
+            val cleaned = if (raw.length >= 2 && raw.startsWith("\"") && raw.endsWith("\"")) {
+                raw.substring(1, raw.length - 1).trim()
+            } else {
+                raw
+            }
+            if (cleaned.isEmpty() || cleaned.equals("<unknown ssid>", ignoreCase = true)) {
+                null
+            } else {
+                cleaned
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun getConnectedBluetoothDeviceName(): String? {
+        if (!hasBluetoothConnectPermission()) return null
+        val adapter = getBluetoothAdapter()
+        if (adapter != null) {
+            try {
+                val bonded = adapter.bondedDevices
+                if (bonded != null) {
+                    for (device in bonded) {
+                        val connected = try {
+                            val method = device.javaClass.getMethod("isConnected")
+                            (method.invoke(device) as? Boolean) == true
+                        } catch (_: Throwable) {
+                            false
+                        }
+                        if (connected) {
+                            val name = device.name?.trim()
+                            if (!name.isNullOrEmpty()) return name
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return try {
+            val devices = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: return null
+            for (device in devices) {
+                if (device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                ) {
+                    val name = device.productName?.toString()?.trim()
+                    if (!name.isNullOrEmpty()) return name
+                }
+            }
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun isHotspotEnabled(): Boolean {
+        val wm = try {
+            context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+        return try {
+            val method = wm.javaClass.getDeclaredMethod("isWifiApEnabled")
+            method.isAccessible = true
+            (method.invoke(wm) as? Boolean) == true
+        } catch (_: Throwable) {
+            try {
+                val method = wm.javaClass.getMethod("getWifiApState")
+                val state = method.invoke(wm) as? Int ?: return false
+                state == 13 || state == 12
+            } catch (_: Throwable) {
+                false
+            }
+        }
     }
 
     private fun isAirplaneModeOn(): Boolean {
@@ -1007,7 +1327,7 @@ class ControlCenterView @JvmOverloads constructor(
             false
         }
         if (ok) {
-            applyConnState(btnWifi, next, R.drawable.cc_conn_btn_blue_on)
+            applyWifiState(next)
         }
     }
 
@@ -1017,8 +1337,8 @@ class ControlCenterView @JvmOverloads constructor(
         } else {
             Intent(Settings.ACTION_WIFI_SETTINGS)
         }
-        if (!launchIntent(intent, closeAfter = false)) {
-            launchIntent(Intent(Settings.ACTION_WIFI_SETTINGS), closeAfter = false)
+        if (!launchIntent(intent, closeAfter = true)) {
+            launchIntent(Intent(Settings.ACTION_WIFI_SETTINGS), closeAfter = true)
         }
     }
 
@@ -1031,9 +1351,10 @@ class ControlCenterView @JvmOverloads constructor(
         pendingTileButton = null
         resetTileButtonVisual(btnAirplane)
         resetTileButtonVisual(btnMobileData)
+        resetTileButtonVisual(pillMobileData)
     }
 
-    private fun resetTileButtonVisual(button: ImageButton) {
+    private fun resetTileButtonVisual(button: View) {
         button.animate().cancel()
         button.alpha = 1f
         button.scaleX = 1f
@@ -1049,10 +1370,10 @@ class ControlCenterView @JvmOverloads constructor(
         }
     }
 
-    private fun toggleMobileData() {
+    private fun toggleMobileData(targetView: View) {
         toggleSystemTileOrFallback(
             ShadeAccessibilityService.Tile.MOBILE_DATA,
-            btnMobileData
+            targetView
         ) {
             openMobileDataPanel()
         }
@@ -1060,7 +1381,7 @@ class ControlCenterView @JvmOverloads constructor(
 
     private fun toggleSystemTileOrFallback(
         tile: ShadeAccessibilityService.Tile,
-        button: ImageButton,
+        button: View,
         fallback: () -> Unit
     ) {
         if (isTileToggleBusy()) return
@@ -1102,8 +1423,8 @@ class ControlCenterView @JvmOverloads constructor(
     }
 
     private fun openAirplaneSettings() {
-        if (!launchIntent(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS), closeAfter = false)) {
-            launchIntent(Intent(Settings.ACTION_WIRELESS_SETTINGS), closeAfter = false)
+        if (!launchIntent(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS), closeAfter = true)) {
+            launchIntent(Intent(Settings.ACTION_WIRELESS_SETTINGS), closeAfter = true)
         }
     }
 
@@ -1113,9 +1434,9 @@ class ControlCenterView @JvmOverloads constructor(
         } else {
             Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
         }
-        if (!launchIntent(intent, closeAfter = false)) {
-            if (!launchIntent(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS), closeAfter = false)) {
-                launchIntent(Intent(Settings.ACTION_WIRELESS_SETTINGS), closeAfter = false)
+        if (!launchIntent(intent, closeAfter = true)) {
+            if (!launchIntent(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS), closeAfter = true)) {
+                launchIntent(Intent(Settings.ACTION_WIRELESS_SETTINGS), closeAfter = true)
             }
         }
     }
@@ -1194,17 +1515,17 @@ class ControlCenterView @JvmOverloads constructor(
             false
         }
         if (ok) {
-            applyConnState(btnBluetooth, !currentlyOn, R.drawable.cc_conn_btn_blue_on)
+            applyBluetoothState(!currentlyOn)
         }
     }
 
     private fun openBluetoothSettings() {
-        launchIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), closeAfter = false)
+        launchIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), closeAfter = true)
     }
 
     private fun onMediaCardClicked() {
         if (!MediaListenerService.isNotificationAccessGranted(context)) {
-            launchIntent(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), closeAfter = false)
+            launchIntent(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), closeAfter = true)
             return
         }
         val controller = activeMediaController ?: MediaListenerService.getActiveController(context) ?: return
@@ -1215,8 +1536,8 @@ class ControlCenterView @JvmOverloads constructor(
         }
         if (sessionActivity != null) {
             try {
+                hideImmediate()
                 sessionActivity.send()
-                hide()
                 return
             } catch (_: Throwable) {
             }
@@ -1232,7 +1553,7 @@ class ControlCenterView @JvmOverloads constructor(
 
     private fun handleMediaAction(action: (MediaController) -> Unit) {
         if (!MediaListenerService.isNotificationAccessGranted(context)) {
-            launchIntent(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), closeAfter = false)
+            launchIntent(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), closeAfter = true)
             return
         }
         val controller = activeMediaController ?: MediaListenerService.getActiveController(context) ?: return
@@ -1273,7 +1594,7 @@ class ControlCenterView @JvmOverloads constructor(
                 Settings.System.ACCELEROMETER_ROTATION,
                 nextAutoRotate
             )
-            applyTileState(btnRotation, nextAutoRotate == 0)
+            applyRotationState(nextAutoRotate == 0)
         } catch (_: Throwable) {
         }
     }
@@ -1302,7 +1623,7 @@ class ControlCenterView @JvmOverloads constructor(
             am.ringerMode = nextMode
             refreshSystemToggles()
         } catch (_: SecurityException) {
-            launchIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), closeAfter = false)
+            launchIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), closeAfter = true)
         } catch (_: Throwable) {
         }
     }
@@ -1324,7 +1645,7 @@ class ControlCenterView @JvmOverloads constructor(
             false
         }
         if (!granted) {
-            launchIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), closeAfter = false)
+            launchIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), closeAfter = true)
             return
         }
         val nextFilter = if (isDndActive()) {
@@ -1334,9 +1655,9 @@ class ControlCenterView @JvmOverloads constructor(
         }
         try {
             nm.setInterruptionFilter(nextFilter)
-            applyTileState(btnDnd, nextFilter != NotificationManager.INTERRUPTION_FILTER_ALL)
+            applyDndState(nextFilter != NotificationManager.INTERRUPTION_FILTER_ALL)
         } catch (_: SecurityException) {
-            launchIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), closeAfter = false)
+            launchIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), closeAfter = true)
         } catch (_: Throwable) {
         }
     }
@@ -1368,7 +1689,7 @@ class ControlCenterView @JvmOverloads constructor(
                 Settings.System.SCREEN_BRIGHTNESS_MODE,
                 Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
             )
-            val target = (1f + progress * (maxBrightness - 1)).roundToInt().coerceIn(1, maxBrightness)
+            val target = (1f + progress * progress * (maxBrightness - 1)).roundToInt().coerceIn(1, maxBrightness)
             if (target != lastWrittenBrightness) {
                 lastWrittenBrightness = target
                 Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, target)
@@ -1378,15 +1699,28 @@ class ControlCenterView @JvmOverloads constructor(
     }
 
     private fun resolveMaxBrightness(): Int {
-        return try {
-            val id = Resources.getSystem().getIdentifier(
-                "config_screenBrightnessSettingMaximum",
-                "integer",
-                "android"
-            )
-            if (id > 0) Resources.getSystem().getInteger(id).coerceAtLeast(255) else 255
+        val sys = Resources.getSystem()
+        val configMax = try {
+            val id = sys.getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android")
+            if (id > 0) sys.getInteger(id) else 255
         } catch (_: Throwable) {
             255
+        }
+        return try {
+            val cr = context.contentResolver
+            val current = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS)
+            val currentFloat = Settings.System.getFloat(cr, "screen_brightness_float")
+            if (current <= 1 || currentFloat <= 0f) return configMax.coerceAtLeast(255)
+            val scale = current / currentFloat
+            val maxFloat = try {
+                val id = sys.getIdentifier("config_screenBrightnessSettingMaximumFloat", "dimen", "android")
+                if (id > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) sys.getFloat(id) else 1f
+            } catch (_: Throwable) {
+                1f
+            }.coerceIn(0.1f, 1f)
+            (scale * maxFloat).roundToInt().coerceAtLeast(255)
+        } catch (_: Throwable) {
+            configMax.coerceAtLeast(255)
         }
     }
 
@@ -1553,7 +1887,7 @@ class ControlCenterView @JvmOverloads constructor(
             false
         }
         if (!hasPerm) {
-            launchIntent(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), closeAfter = false)
+            launchIntent(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), closeAfter = true)
             return
         }
         val currentlyOn = isLocationEnabled()
@@ -1577,7 +1911,7 @@ class ControlCenterView @JvmOverloads constructor(
                 if (isShowing) applyTileState(btnLocation, isLocationEnabled())
             }, 300L)
         } else {
-            launchIntent(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), closeAfter = false)
+            launchIntent(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), closeAfter = true)
         }
     }
 
@@ -1599,14 +1933,25 @@ class ControlCenterView @JvmOverloads constructor(
             Settings.ACTION_MANAGE_WRITE_SETTINGS,
             Uri.parse("package:${context.packageName}")
         )
-        launchIntent(intent, closeAfter = false)
+        launchIntent(intent, closeAfter = true)
     }
 
-    private fun launchIntent(intent: Intent, closeAfter: Boolean): Boolean {
+    private fun launchIntent(intent: Intent, closeAfter: Boolean = true): Boolean {
         return try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val shouldClose = closeAfter || closeOnExternalActivity
+            val canResolve = try {
+                intent.resolveActivity(context.packageManager) != null
+            } catch (_: Throwable) {
+                false
+            }
+            if (shouldClose && canResolve) {
+                hideImmediate()
+            }
             context.startActivity(intent)
-            if (closeAfter || closeOnExternalActivity) hide()
+            if (shouldClose && !canResolve) {
+                hideImmediate()
+            }
             true
         } catch (_: Throwable) {
             false
@@ -1649,10 +1994,22 @@ class ControlCenterView @JvmOverloads constructor(
         private const val CLOSE_DRAG_RATIO = 0.30f
         private const val ACTION_CONNECTIVITY_CHANGE = "android.net.conn.CONNECTIVITY_CHANGE"
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        private const val ACTION_WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
+        private const val LABEL_ON = "Açık"
+        private const val LABEL_OFF = "Kapalı"
         private const val COLOR_ICON_ACTIVE = 0xFF111111.toInt()
         private const val COLOR_ICON_INACTIVE = 0xFFFFFFFF.toInt()
         private const val COLOR_ICON_CONN_ACTIVE = 0xFFFFFFFF.toInt()
-        private const val COLOR_ICON_CONN_INACTIVE = 0xE6FFFFFF.toInt()
+        private const val COLOR_ICON_CONN_INACTIVE = 0xFFFFFFFF.toInt()
+        private const val COLOR_TEXT_ACTIVE = 0xFF111111.toInt()
+        private const val COLOR_TEXT_INACTIVE = 0xFFFFFFFF.toInt()
+        private const val COLOR_SUBTEXT_ACTIVE = 0xFF636366.toInt()
+        private const val COLOR_SUBTEXT_INACTIVE = 0xB3FFFFFF.toInt()
+        private const val COLOR_ACCENT_BLUE = 0xFF0A84FF.toInt()
+        private const val COLOR_ACCENT_GREEN = 0xFF30D158.toInt()
+        private const val COLOR_ACCENT_RED = 0xFFFF3B30.toInt()
+        private const val COLOR_SCRIM_WITH_BACKDROP = 0xB3000000.toInt()
+        private const val COLOR_SCRIM_SOLID = 0xF00B0B0E.toInt()
     }
 }
 
@@ -1674,26 +2031,27 @@ class VerticalSliderView @JvmOverloads constructor(
     private var edgeHapticSent = false
 
     private val density = resources.displayMetrics.density
-    private val cornerRadius = 28f * density
+    private val cornerRadius = 32f * density
     private val iconSize = (24f * density).roundToInt()
     private val iconBottomMargin = (18f * density).roundToInt()
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x59202020
+        color = 0x26FFFFFF
         style = Paint.Style.FILL
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xF2FFFFFF.toInt()
+        color = 0xF5FFFFFF.toInt()
         style = Paint.Style.FILL
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x14FFFFFF
+        color = 0x33FFFFFF
         style = Paint.Style.STROKE
         strokeWidth = 1f * density
     }
     private val boundsRect = RectF()
     private val strokeRect = RectF()
     private val clipPath = Path()
+    private var resolvedCornerRadius = cornerRadius
 
     fun setIcon(@DrawableRes resId: Int) {
         iconDrawable = try {
@@ -1717,8 +2075,9 @@ class VerticalSliderView @JvmOverloads constructor(
         boundsRect.set(0f, 0f, w.toFloat(), h.toFloat())
         val halfStroke = strokePaint.strokeWidth * 0.5f
         strokeRect.set(halfStroke, halfStroke, w - halfStroke, h - halfStroke)
+        resolvedCornerRadius = minOf(cornerRadius, minOf(w, h) * 0.5f)
         clipPath.reset()
-        clipPath.addRoundRect(boundsRect, cornerRadius, cornerRadius, Path.Direction.CW)
+        clipPath.addRoundRect(boundsRect, resolvedCornerRadius, resolvedCornerRadius, Path.Direction.CW)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -1733,14 +2092,24 @@ class VerticalSliderView @JvmOverloads constructor(
             val left = (width - iconSize) / 2
             val bottom = height - iconBottomMargin
             val top = bottom - iconSize
-            val iconCenterY = (top + bottom) / 2f
-            val tint = if (fillTop <= iconCenterY) 0xFF111111.toInt() else 0xFFFFFFFF.toInt()
-            DrawableCompat.setTint(drawable, tint)
             drawable.setBounds(left, top, left + iconSize, bottom)
-            drawable.draw(canvas)
+            if (fillTop > top) {
+                val topSave = canvas.save()
+                canvas.clipRect(0f, 0f, width.toFloat(), fillTop)
+                DrawableCompat.setTint(drawable, 0xFFFFFFFF.toInt())
+                drawable.draw(canvas)
+                canvas.restoreToCount(topSave)
+            }
+            if (fillTop < bottom) {
+                val bottomSave = canvas.save()
+                canvas.clipRect(0f, fillTop, width.toFloat(), height.toFloat())
+                DrawableCompat.setTint(drawable, 0xFF111111.toInt())
+                drawable.draw(canvas)
+                canvas.restoreToCount(bottomSave)
+            }
         }
         canvas.restoreToCount(saveCount)
-        canvas.drawRoundRect(strokeRect, cornerRadius, cornerRadius, strokePaint)
+        canvas.drawRoundRect(strokeRect, resolvedCornerRadius, resolvedCornerRadius, strokePaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <TextView
+        android:id="@+id/statusHeaderClock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:includeFontPadding="false"
+        android:letterSpacing="-0.01"
+        android:maxLines="1"
+        android:textColor="#FFF5F6F8"
+        android:textSize="36sp"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <LinearLayout
+        android:id="@+id/statusHeaderIcons"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toBottomOf="@id/statusHeaderClock"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="@id/statusHeaderClock">
+
+        <ImageView
+            android:id="@+id/statusHeaderWifi"
+            android:layout_width="17dp"
+            android:layout_height="17dp"
+            android:layout_marginEnd="7dp"
+            android:contentDescription="Wi-Fi bağlı"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_cc_wifi"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/statusHeaderCellular"
+            android:layout_width="17dp"
+            android:layout_height="17dp"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="Hücresel sinyal"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/statusHeaderBatteryText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="5dp"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="#E6F5F6F8"
+            android:textSize="13sp" />
+
+        <ImageView
+            android:id="@+id/statusHeaderBatteryIcon"
+            android:layout_width="26dp"
+            android:layout_height="14dp"
+            android:contentDescription="Pil durumu"
+            android:scaleType="fitCenter" />
+
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/statusHeaderDate"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="#B8F5F6F8"
+        android:textSize="13.5sp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/statusHeaderClock" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

@@ -1,12 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:id="@+id/ccScrim"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="#E60B0B0E"
-    android:clickable="true"
-    android:focusable="true">
+    android:layout_height="match_parent">
+
+    <FrameLayout
+        android:id="@+id/ccScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true">
+
+        <ImageView
+            android:id="@+id/ccBackdrop"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
+        <View
+            android:id="@+id/ccScrimDim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#F00B0B0E"
+            android:importantForAccessibility="no" />
+
+    </FrameLayout>
 
     <ScrollView
         android:id="@+id/ccContent"
@@ -27,7 +47,7 @@
             android:clipToPadding="false"
             android:focusable="false"
             android:paddingStart="18dp"
-            android:paddingTop="40dp"
+            android:paddingTop="16dp"
             android:paddingEnd="18dp"
             android:paddingBottom="20dp">
 
@@ -35,7 +55,7 @@
                 android:id="@+id/ccCol1"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
-                android:layout_marginEnd="12dp"
+                android:layout_marginEnd="14dp"
                 android:importantForAccessibility="no"
                 android:visibility="invisible"
                 app:layout_constraintEnd_toStartOf="@id/ccCol2"
@@ -47,7 +67,7 @@
                 android:id="@+id/ccCol2"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
-                android:layout_marginEnd="12dp"
+                android:layout_marginEnd="14dp"
                 android:importantForAccessibility="no"
                 android:visibility="invisible"
                 app:layout_constraintEnd_toStartOf="@id/ccCol3"
@@ -59,7 +79,7 @@
                 android:id="@+id/ccCol3"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
-                android:layout_marginEnd="12dp"
+                android:layout_marginEnd="14dp"
                 android:importantForAccessibility="no"
                 android:visibility="invisible"
                 app:layout_constraintEnd_toStartOf="@id/ccCol4"
@@ -78,10 +98,23 @@
                 app:layout_constraintStart_toEndOf="@id/ccCol3"
                 app:layout_constraintTop_toTopOf="parent" />
 
+            <me.liviciana.launcher.StatusHeaderView
+                android:id="@+id/ccStatusHeader"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:paddingStart="2dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="2dp"
+                android:paddingBottom="2dp"
+                app:layout_constraintEnd_toEndOf="@id/ccCol4"
+                app:layout_constraintStart_toStartOf="@id/ccCol1"
+                app:layout_constraintTop_toTopOf="parent" />
+
             <androidx.constraintlayout.widget.ConstraintLayout
                 android:id="@+id/ccConnCard"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
+                android:layout_marginTop="12dp"
                 android:background="@drawable/cc_card_bg"
                 android:clickable="true"
                 android:clipChildren="false"
@@ -91,7 +124,7 @@
                 app:layout_constraintDimensionRatio="1:1"
                 app:layout_constraintEnd_toEndOf="@id/ccCol2"
                 app:layout_constraintStart_toStartOf="@id/ccCol1"
-                app:layout_constraintTop_toTopOf="parent">
+                app:layout_constraintTop_toBottomOf="@id/ccStatusHeader">
 
                 <ImageButton
                     android:id="@+id/ccAirplane"
@@ -166,59 +199,46 @@
                 android:contentDescription="Medya kontrolü"
                 android:focusable="true"
                 android:orientation="vertical"
-                android:padding="12dp"
+                android:paddingStart="14dp"
+                android:paddingTop="13dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="10dp"
                 app:layout_constraintBottom_toBottomOf="@id/ccConnCard"
                 app:layout_constraintEnd_toEndOf="@id/ccCol4"
                 app:layout_constraintStart_toStartOf="@id/ccCol3"
                 app:layout_constraintTop_toTopOf="@id/ccConnCard">
 
-                <LinearLayout
+                <ImageView
+                    android:id="@+id/ccMediaArt"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/cc_media_art_bg"
+                    android:contentDescription="Albüm kapağı"
+                    android:scaleType="centerCrop" />
+
+                <TextView
+                    android:id="@+id/ccMediaTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="8dp"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="Çalan yok"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="15sp" />
 
-                    <ImageView
-                        android:id="@+id/ccMediaArt"
-                        android:layout_width="38dp"
-                        android:layout_height="38dp"
-                        android:layout_marginEnd="8dp"
-                        android:contentDescription="Albüm kapağı"
-                        android:scaleType="centerCrop"
-                        android:visibility="gone" />
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/ccMediaTitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:includeFontPadding="false"
-                            android:maxLines="2"
-                            android:text="Çalan yok"
-                            android:textColor="#FFF5F6F8"
-                            android:textSize="13.5sp" />
-
-                        <TextView
-                            android:id="@+id/ccMediaArtist"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:textColor="#FF9AA0AA"
-                            android:textSize="11.5sp"
-                            android:visibility="gone" />
-
-                    </LinearLayout>
-
-                </LinearLayout>
+                <TextView
+                    android:id="@+id/ccMediaArtist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="#B3FFFFFF"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
 
                 <Space
                     android:layout_width="match_parent"
@@ -227,15 +247,16 @@
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="40dp"
+                    android:layout_height="36dp"
                     android:gravity="center"
                     android:orientation="horizontal">
 
                     <ImageButton
                         android:id="@+id/ccMediaPrev"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="36dp"
                         android:layout_weight="1"
+                        android:alpha="0.82"
                         android:background="@drawable/cc_media_btn_bg"
                         android:contentDescription="Önceki parça"
                         android:padding="0dp"
@@ -245,7 +266,7 @@
                     <ImageButton
                         android:id="@+id/ccMediaPlayPause"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="36dp"
                         android:layout_weight="1"
                         android:background="@drawable/cc_media_btn_bg"
                         android:contentDescription="Oynat veya duraklat"
@@ -256,8 +277,9 @@
                     <ImageButton
                         android:id="@+id/ccMediaNext"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="36dp"
                         android:layout_weight="1"
+                        android:alpha="0.82"
                         android:background="@drawable/cc_media_btn_bg"
                         android:contentDescription="Sonraki parça"
                         android:padding="0dp"
@@ -272,7 +294,7 @@
                 android:id="@+id/ccRotation"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="14dp"
                 android:background="@drawable/cc_tile_off"
                 android:contentDescription="Döndürme kilidi"
                 android:padding="0dp"
@@ -297,38 +319,41 @@
                 app:layout_constraintStart_toStartOf="@id/ccCol2"
                 app:layout_constraintTop_toTopOf="@id/ccRotation" />
 
-            <View
-                android:id="@+id/ccRow4Anchor"
+            <ImageButton
+                android:id="@+id/ccLocation"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
-                android:layout_marginTop="12dp"
-                android:importantForAccessibility="no"
-                android:visibility="invisible"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/cc_tile_off"
+                android:contentDescription="Konum"
+                android:padding="0dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_cc_location"
                 app:layout_constraintDimensionRatio="1:1"
                 app:layout_constraintEnd_toEndOf="@id/ccCol1"
                 app:layout_constraintStart_toStartOf="@id/ccCol1"
                 app:layout_constraintTop_toBottomOf="@id/ccRotation" />
 
             <ImageButton
-                android:id="@+id/ccDnd"
+                android:id="@+id/ccCamera"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:background="@drawable/cc_tile_off"
-                android:contentDescription="Rahatsız etmeyin"
+                android:contentDescription="Kamera"
                 android:padding="0dp"
                 android:scaleType="centerInside"
-                android:src="@drawable/ic_cc_dnd"
-                app:layout_constraintBottom_toBottomOf="@id/ccRow4Anchor"
+                android:src="@drawable/ic_cc_camera"
+                app:layout_constraintBottom_toBottomOf="@id/ccLocation"
                 app:layout_constraintEnd_toEndOf="@id/ccCol2"
-                app:layout_constraintStart_toStartOf="@id/ccCol1"
-                app:layout_constraintTop_toTopOf="@id/ccRow4Anchor" />
+                app:layout_constraintStart_toStartOf="@id/ccCol2"
+                app:layout_constraintTop_toTopOf="@id/ccLocation" />
 
             <me.liviciana.launcher.VerticalSliderView
                 android:id="@+id/ccBrightnessSlider"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:contentDescription="Ekran parlaklığı"
-                app:layout_constraintBottom_toBottomOf="@id/ccDnd"
+                app:layout_constraintBottom_toBottomOf="@id/ccLocation"
                 app:layout_constraintEnd_toEndOf="@id/ccCol3"
                 app:layout_constraintStart_toStartOf="@id/ccCol3"
                 app:layout_constraintTop_toTopOf="@id/ccRotation" />
@@ -338,7 +363,7 @@
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:contentDescription="Medya sesi"
-                app:layout_constraintBottom_toBottomOf="@id/ccDnd"
+                app:layout_constraintBottom_toBottomOf="@id/ccLocation"
                 app:layout_constraintEnd_toEndOf="@id/ccCol4"
                 app:layout_constraintStart_toStartOf="@id/ccCol4"
                 app:layout_constraintTop_toTopOf="@id/ccRotation" />
@@ -347,16 +372,16 @@
                 android:id="@+id/ccFlashlight"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="14dp"
                 android:background="@drawable/cc_tile_off"
                 android:contentDescription="El feneri"
                 android:padding="0dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_cc_flashlight"
                 app:layout_constraintDimensionRatio="1:1"
-                app:layout_constraintEnd_toEndOf="@id/ccCol1"
-                app:layout_constraintStart_toStartOf="@id/ccCol1"
-                app:layout_constraintTop_toBottomOf="@id/ccDnd" />
+                app:layout_constraintEnd_toEndOf="@id/ccCol3"
+                app:layout_constraintStart_toStartOf="@id/ccCol3"
+                app:layout_constraintTop_toBottomOf="@id/ccLocation" />
 
             <ImageButton
                 android:id="@+id/ccTimer"
@@ -368,52 +393,351 @@
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_cc_timer"
                 app:layout_constraintBottom_toBottomOf="@id/ccFlashlight"
-                app:layout_constraintEnd_toEndOf="@id/ccCol2"
-                app:layout_constraintStart_toStartOf="@id/ccCol2"
+                app:layout_constraintEnd_toEndOf="@id/ccCol4"
+                app:layout_constraintStart_toStartOf="@id/ccCol4"
                 app:layout_constraintTop_toTopOf="@id/ccFlashlight" />
+
+            <LinearLayout
+                android:id="@+id/ccDnd"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:background="@drawable/cc_pill_off"
+                android:clickable="true"
+                android:contentDescription="Rahatsız Etme"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                app:layout_constraintBottom_toBottomOf="@id/ccFlashlight"
+                app:layout_constraintEnd_toEndOf="@id/ccCol2"
+                app:layout_constraintStart_toStartOf="@id/ccCol1"
+                app:layout_constraintTop_toTopOf="@id/ccFlashlight">
+
+                <FrameLayout
+                    android:id="@+id/ccDndIconCircle"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:background="@drawable/cc_pill_icon_circle_off">
+
+                    <ImageView
+                        android:id="@+id/ccDndIcon"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_gravity="center"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_cc_dnd" />
+
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="9dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/ccDndTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:autoSizeMaxTextSize="15sp"
+                        android:autoSizeMinTextSize="11sp"
+                        android:autoSizeTextType="uniform"
+                        android:maxLines="1"
+                        android:text="Rahatsız Etme"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/ccDndSubtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Kapalı"
+                        android:textColor="#B3FFFFFF"
+                        android:textSize="13sp" />
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <View
+                android:id="@+id/ccRow5Anchor"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_marginTop="14dp"
+                android:importantForAccessibility="no"
+                android:visibility="invisible"
+                app:layout_constraintDimensionRatio="1:1"
+                app:layout_constraintEnd_toEndOf="@id/ccCol1"
+                app:layout_constraintStart_toStartOf="@id/ccCol1"
+                app:layout_constraintTop_toBottomOf="@id/ccFlashlight" />
+
+            <LinearLayout
+                android:id="@+id/ccPillWifi"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:background="@drawable/cc_pill_off"
+                android:clickable="true"
+                android:contentDescription="Wi-Fi"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp"
+                app:layout_constraintBottom_toBottomOf="@id/ccRow5Anchor"
+                app:layout_constraintEnd_toEndOf="@id/ccCol2"
+                app:layout_constraintStart_toStartOf="@id/ccCol1"
+                app:layout_constraintTop_toTopOf="@id/ccRow5Anchor">
+
+                <ImageView
+                    android:id="@+id/ccPillWifiIcon"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_cc_wifi" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/ccPillWifiTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Wi-Fi"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/ccPillWifiSubtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Kapalı"
+                        android:textColor="#B3FFFFFF"
+                        android:textSize="13sp" />
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/ccPillBluetooth"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:background="@drawable/cc_pill_off"
+                android:clickable="true"
+                android:contentDescription="Bluetooth"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp"
+                app:layout_constraintBottom_toBottomOf="@id/ccRow5Anchor"
+                app:layout_constraintEnd_toEndOf="@id/ccCol4"
+                app:layout_constraintStart_toStartOf="@id/ccCol3"
+                app:layout_constraintTop_toTopOf="@id/ccRow5Anchor">
+
+                <ImageView
+                    android:id="@+id/ccPillBluetoothIcon"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_cc_bluetooth" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/ccPillBluetoothTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Bluetooth"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/ccPillBluetoothSubtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Kapalı"
+                        android:textColor="#B3FFFFFF"
+                        android:textSize="13sp" />
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <View
+                android:id="@+id/ccRow6Anchor"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_marginTop="14dp"
+                android:importantForAccessibility="no"
+                android:visibility="invisible"
+                app:layout_constraintDimensionRatio="1:1"
+                app:layout_constraintEnd_toEndOf="@id/ccCol1"
+                app:layout_constraintStart_toStartOf="@id/ccCol1"
+                app:layout_constraintTop_toBottomOf="@id/ccRow5Anchor" />
+
+            <LinearLayout
+                android:id="@+id/ccPillMobileData"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:background="@drawable/cc_pill_off"
+                android:clickable="true"
+                android:contentDescription="Mobil Veri"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp"
+                app:layout_constraintBottom_toBottomOf="@id/ccRow6Anchor"
+                app:layout_constraintEnd_toEndOf="@id/ccCol2"
+                app:layout_constraintStart_toStartOf="@id/ccCol1"
+                app:layout_constraintTop_toTopOf="@id/ccRow6Anchor">
+
+                <ImageView
+                    android:id="@+id/ccPillMobileDataIcon"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_cc_cellular" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/ccPillMobileDataTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Mobil Veri"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/ccPillMobileDataSubtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Kapalı"
+                        android:textColor="#B3FFFFFF"
+                        android:textSize="13sp" />
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/ccHotspot"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:background="@drawable/cc_pill_off"
+                android:clickable="true"
+                android:contentDescription="Erişim Noktası"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="10dp"
+                app:layout_constraintBottom_toBottomOf="@id/ccRow6Anchor"
+                app:layout_constraintEnd_toEndOf="@id/ccCol4"
+                app:layout_constraintStart_toStartOf="@id/ccCol3"
+                app:layout_constraintTop_toTopOf="@id/ccRow6Anchor">
+
+                <ImageView
+                    android:id="@+id/ccHotspotIcon"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_cc_hotspot" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="9dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/ccHotspotTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:lineSpacingMultiplier="0.92"
+                        android:maxLines="2"
+                        android:text="Erişim Noktası"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/ccHotspotSubtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Kapalı"
+                        android:textColor="#B3FFFFFF"
+                        android:textSize="13sp" />
+
+                </LinearLayout>
+
+            </LinearLayout>
 
             <ImageButton
                 android:id="@+id/ccCalculator"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
+                android:layout_marginTop="14dp"
                 android:background="@drawable/cc_tile_off"
                 android:contentDescription="Hesap makinesi"
                 android:padding="0dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_cc_calculator"
-                app:layout_constraintBottom_toBottomOf="@id/ccFlashlight"
-                app:layout_constraintEnd_toEndOf="@id/ccCol3"
-                app:layout_constraintStart_toStartOf="@id/ccCol3"
-                app:layout_constraintTop_toTopOf="@id/ccFlashlight" />
-
-            <ImageButton
-                android:id="@+id/ccCamera"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:background="@drawable/cc_tile_off"
-                android:contentDescription="Kamera"
-                android:padding="0dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_cc_camera"
-                app:layout_constraintBottom_toBottomOf="@id/ccFlashlight"
-                app:layout_constraintEnd_toEndOf="@id/ccCol4"
-                app:layout_constraintStart_toStartOf="@id/ccCol4"
-                app:layout_constraintTop_toTopOf="@id/ccFlashlight" />
-
-            <ImageButton
-                android:id="@+id/ccLocation"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/cc_tile_off"
-                android:contentDescription="Konum"
-                android:padding="0dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_cc_location"
                 app:layout_constraintDimensionRatio="1:1"
                 app:layout_constraintEnd_toEndOf="@id/ccCol1"
                 app:layout_constraintStart_toStartOf="@id/ccCol1"
-                app:layout_constraintTop_toBottomOf="@id/ccFlashlight" />
+                app:layout_constraintTop_toBottomOf="@id/ccRow6Anchor" />
 
             <ImageButton
                 android:id="@+id/ccCast"
@@ -424,24 +748,24 @@
                 android:padding="0dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_cc_cast"
-                app:layout_constraintBottom_toBottomOf="@id/ccLocation"
+                app:layout_constraintBottom_toBottomOf="@id/ccCalculator"
                 app:layout_constraintEnd_toEndOf="@id/ccCol2"
                 app:layout_constraintStart_toStartOf="@id/ccCol2"
-                app:layout_constraintTop_toTopOf="@id/ccLocation" />
+                app:layout_constraintTop_toTopOf="@id/ccCalculator" />
 
             <ImageButton
-                android:id="@+id/ccHotspot"
+                android:id="@+id/ccDisplay"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:background="@drawable/cc_tile_off"
-                android:contentDescription="Erişim noktası"
+                android:contentDescription="Ekran ayarları"
                 android:padding="0dp"
                 android:scaleType="centerInside"
-                android:src="@drawable/ic_cc_hotspot"
-                app:layout_constraintBottom_toBottomOf="@id/ccLocation"
+                android:src="@drawable/ic_cc_display"
+                app:layout_constraintBottom_toBottomOf="@id/ccCalculator"
                 app:layout_constraintEnd_toEndOf="@id/ccCol3"
                 app:layout_constraintStart_toStartOf="@id/ccCol3"
-                app:layout_constraintTop_toTopOf="@id/ccLocation" />
+                app:layout_constraintTop_toTopOf="@id/ccCalculator" />
 
             <ImageButton
                 android:id="@+id/ccSettings"
@@ -452,24 +776,24 @@
                 android:padding="0dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_cc_settings"
-                app:layout_constraintBottom_toBottomOf="@id/ccLocation"
+                app:layout_constraintBottom_toBottomOf="@id/ccCalculator"
                 app:layout_constraintEnd_toEndOf="@id/ccCol4"
                 app:layout_constraintStart_toStartOf="@id/ccCol4"
-                app:layout_constraintTop_toTopOf="@id/ccLocation" />
+                app:layout_constraintTop_toTopOf="@id/ccCalculator" />
 
             <View
                 android:id="@+id/ccHandle"
-            android:visibility="invisible"
                 android:layout_width="44dp"
                 android:layout_height="4dp"
-                android:layout_marginTop="24dp"
+                android:layout_marginTop="12dp"
                 android:layout_marginBottom="4dp"
                 android:background="@drawable/cc_handle_bg"
                 android:importantForAccessibility="no"
+                android:visibility="invisible"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@id/ccLocation"
+                app:layout_constraintTop_toBottomOf="@id/ccCalculator"
                 app:layout_constraintVertical_bias="1.0" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>

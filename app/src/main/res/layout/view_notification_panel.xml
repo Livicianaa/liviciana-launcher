@@ -1,11 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/notifScrim"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="#EB0B0B0E"
-    android:clickable="true"
-    android:focusable="true">
+    android:layout_height="match_parent">
+
+    <FrameLayout
+        android:id="@+id/notifScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true">
+
+        <ImageView
+            android:id="@+id/notifBackdrop"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
+        <View
+            android:id="@+id/notifScrimDim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#F00B0B0E"
+            android:importantForAccessibility="no" />
+
+    </FrameLayout>
 
     <LinearLayout
         android:id="@+id/notifContent"
@@ -16,8 +36,17 @@
         android:clipToPadding="false"
         android:focusable="false"
         android:orientation="vertical"
-        android:paddingTop="40dp"
+        android:paddingTop="28dp"
         android:paddingBottom="16dp">
+
+        <me.liviciana.launcher.StatusHeaderView
+            android:id="@+id/notifStatusHeader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="20dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="10dp" />
 
         <LinearLayout
             android:id="@+id/notifHeader"
@@ -26,9 +55,9 @@
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="20dp"
-            android:paddingTop="4dp"
+            android:paddingTop="2dp"
             android:paddingEnd="18dp"
-            android:paddingBottom="14dp">
+            android:paddingBottom="12dp">
 
             <TextView
                 android:id="@+id/notifHeaderTitle"
@@ -38,7 +67,7 @@
                 android:includeFontPadding="false"
                 android:text="Bildirimler"
                 android:textColor="#FFF5F6F8"
-                android:textSize="24sp" />
+                android:textSize="22sp" />
 
             <TextView
                 android:id="@+id/notifClearAll"
@@ -108,14 +137,14 @@
 
         <View
             android:id="@+id/notifHandle"
-            android:visibility="invisible"
             android:layout_width="44dp"
             android:layout_height="4dp"
             android:layout_gravity="center_horizontal"
             android:layout_marginTop="10dp"
             android:layout_marginBottom="4dp"
             android:background="@drawable/cc_handle_bg"
-            android:importantForAccessibility="no" />
+            android:importantForAccessibility="no"
+            android:visibility="invisible" />
 
     </LinearLayout>
 
