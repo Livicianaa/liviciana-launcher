@@ -2,6 +2,7 @@ package me.liviciana.launcher
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
@@ -29,6 +30,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.StatFs
 import android.os.SystemClock
@@ -64,6 +66,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
+import java.io.FileReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -71,6 +77,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -89,6 +96,21 @@ class GlanceView(
         val maxTempC: Double?,
         val minTempC: Double?,
         val timestampMs: Long
+    )
+
+    private data class SystemStats(
+        val ramText: String,
+        val ramProgress: Int,
+        val cpuText: String,
+        val cpuProgress: Int,
+        val tempText: String,
+        val tempProgress: Int
+    )
+
+    private data class ThermalReading(
+        val value: Double,
+        val type: Int,
+        val name: String
     )
 
     var onClosed: (() -> Unit)? = null
@@ -117,6 +139,12 @@ class GlanceView(
     private lateinit var weatherMaxView: TextView
     private lateinit var weatherMinView: TextView
     private lateinit var storageValView: TextView
+    private lateinit var systemRamValView: TextView
+    private lateinit var systemRamBarView: ProgressBar
+    private lateinit var systemCpuValView: TextView
+    private lateinit var systemCpuBarView: ProgressBar
+    private lateinit var systemTempValView: TextView
+    private lateinit var systemTempBarView: ProgressBar
     private lateinit var mediaArtView: ImageView
     private lateinit var mediaDiscView: ImageView
     private lateinit var mediaTitleView: TextView
@@ -129,6 +157,7 @@ class GlanceView(
     private val weatherCardBody: View
     private val batteryCardBody: View
     private val storageCardBody: View
+    private val systemCardBody: View
     private val addWidgetCardBody: View
     private val mediaCardBody: View
 
@@ -138,6 +167,8 @@ class GlanceView(
     private val weatherLock = Any()
     private var weatherInFlight = false
     private var weatherMemoryCache: GlanceWeather? = loadPersistedWeather()
+    private val systemInFlight = AtomicBoolean(false)
+    private var hasSystemCard = false
 
     private var editMode = false
     private var isOpen = false
@@ -195,6 +226,15 @@ class GlanceView(
         }
     }
 
+    private val systemStatsTicker = object : Runnable {
+        override fun run() {
+            if (!shouldRunSystemUpdates()) return
+            refreshSystem()
+            mainHandler.removeCallbacks(this)
+            mainHandler.postDelayed(this, SYSTEM_REFRESH_INTERVAL_MS)
+        }
+    }
+
     init {
         visibility = View.GONE
         isClickable = true
@@ -230,6 +270,7 @@ class GlanceView(
         weatherCardBody = createWeatherCardBody()
         batteryCardBody = createBatteryCardBody()
         storageCardBody = createStorageCardBody()
+        systemCardBody = createSystemCardBody()
         addWidgetCardBody = createAddWidgetCardBody()
         mediaCardBody = createMediaCardBody()
 
@@ -260,6 +301,19 @@ class GlanceView(
         ViewCompat.requestApplyInsets(this)
         if (isOpen) {
             registerLiveUpdates()
+            refreshSystem()
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) {
+            if (shouldRunSystemUpdates()) {
+                refreshSystem()
+                scheduleSystemTick()
+            }
+        } else {
+            stopSystemTick()
         }
     }
 
@@ -423,6 +477,7 @@ class GlanceView(
     fun refresh() {
         updateBattery(null)
         updateStorage()
+        refreshSystem()
         refreshWeather(forceRefresh = false)
         refreshMedia()
     }
@@ -591,6 +646,12 @@ class GlanceView(
     private fun rebuildCards() {
         cardsContainer.removeAllViews()
         val order = store.getCardOrder()
+        hasSystemCard = GlanceStore.CARD_SYSTEM in order
+        if (!hasSystemCard) {
+            stopSystemTick()
+        } else if (shouldRunSystemUpdates()) {
+            scheduleSystemTick()
+        }
         val movableCount = order.count { it != GlanceStore.CARD_ADD_WIDGET }
         val gap = dp(12)
 
@@ -672,6 +733,7 @@ class GlanceView(
                 GlanceStore.CARD_WEATHER -> weatherCardBody
                 GlanceStore.CARD_BATTERY -> batteryCardBody
                 GlanceStore.CARD_STORAGE -> storageCardBody
+                GlanceStore.CARD_SYSTEM -> systemCardBody
                 GlanceStore.CARD_MEDIA -> mediaCardBody
                 else -> return null
             }
@@ -870,6 +932,7 @@ class GlanceView(
         GlanceStore.CARD_WEATHER -> "Hava durumu"
         GlanceStore.CARD_BATTERY -> "Pil"
         GlanceStore.CARD_STORAGE -> "Depolama"
+        GlanceStore.CARD_SYSTEM -> "Sistem"
         GlanceStore.CARD_MEDIA -> "Medya"
         else -> cardId
     }
@@ -1027,6 +1090,100 @@ class GlanceView(
         root.addView(storageValView)
         root.addView(sub)
         return root
+    }
+
+    private fun createSystemCardBody(): View {
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val (ramVal, ramBar) = addSystemMetricRow(root, "RAM", 0)
+        val (cpuVal, cpuBar) = addSystemMetricRow(root, "CPU", dp(10))
+        val (tempVal, tempBar) = addSystemMetricRow(root, "Sıcaklık", dp(10))
+
+        systemRamValView = ramVal
+        systemRamBarView = ramBar
+        systemCpuValView = cpuVal
+        systemCpuBarView = cpuBar
+        systemTempValView = tempVal
+        systemTempBarView = tempBar
+
+        return root
+    }
+
+    private fun addSystemMetricRow(
+        parent: LinearLayout,
+        labelText: String,
+        topMarginPx: Int
+    ): Pair<TextView, ProgressBar> {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = topMarginPx
+            }
+        }
+
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val labelView = TextView(activity).apply {
+            text = labelText
+            typeface = interRegular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(COLOR_SUBTITLE)
+            includeFontPadding = false
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(8)
+            }
+        }
+
+        val valueView = TextView(activity).apply {
+            text = "--"
+            typeface = fredokaSemiBold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(COLOR_PRIMARY)
+            includeFontPadding = false
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+        }
+
+        val barView = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            progressDrawable = ContextCompat.getDrawable(activity, R.drawable.bg_glance_progress)?.mutate()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(3)
+            ).apply {
+                topMargin = dp(6)
+            }
+        }
+
+        header.addView(labelView)
+        header.addView(valueView)
+        row.addView(header)
+        row.addView(barView)
+        parent.addView(row)
+        return valueView to barView
     }
 
     private fun createAddWidgetCardBody(): View {
@@ -1231,6 +1388,265 @@ class GlanceView(
             storageValView.text = spannable
         } catch (_: Exception) {
             storageValView.text = "-- GB"
+        }
+    }
+
+    private fun shouldRunSystemUpdates(): Boolean =
+        isOpen && !isHiding && isAttachedToWindow && windowVisibility == View.VISIBLE && hasSystemCard
+
+    private fun scheduleSystemTick() {
+        mainHandler.removeCallbacks(systemStatsTicker)
+        if (shouldRunSystemUpdates()) {
+            mainHandler.postDelayed(systemStatsTicker, SYSTEM_REFRESH_INTERVAL_MS)
+        }
+    }
+
+    private fun stopSystemTick() {
+        mainHandler.removeCallbacks(systemStatsTicker)
+    }
+
+    private fun refreshSystem() {
+        if (!hasSystemCard) return
+        if (!systemInFlight.compareAndSet(false, true)) return
+        systemExecutor.execute {
+            val stats = try {
+                readSystemStats()
+            } catch (_: Exception) {
+                null
+            } finally {
+                systemInFlight.set(false)
+            }
+            if (stats != null) {
+                mainHandler.post {
+                    applySystemStats(stats)
+                }
+            }
+        }
+    }
+
+    private fun applySystemStats(stats: SystemStats) {
+        if (!isAttachedToWindow) return
+        systemRamValView.text = stats.ramText
+        systemRamBarView.progress = stats.ramProgress
+        systemCpuValView.text = stats.cpuText
+        systemCpuBarView.progress = stats.cpuProgress
+        systemTempValView.text = stats.tempText
+        systemTempBarView.progress = stats.tempProgress
+    }
+
+    private fun readSystemStats(): SystemStats {
+        val (ramText, ramProgress) = readRamInfo()
+        val (cpuText, cpuProgress) = readCpuInfo()
+        val (tempText, tempProgress) = readTemperatureInfo()
+        return SystemStats(
+            ramText = ramText,
+            ramProgress = ramProgress,
+            cpuText = cpuText,
+            cpuProgress = cpuProgress,
+            tempText = tempText,
+            tempProgress = tempProgress
+        )
+    }
+
+    private fun readRamInfo(): Pair<String, Int> {
+        return try {
+            val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                ?: return "--" to 0
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            val total = info.totalMem
+            if (total <= 0L) return "--" to 0
+            val used = (total - info.availMem).coerceIn(0L, total)
+            val gb = 1024.0 * 1024.0 * 1024.0
+            val usedGb = used / gb
+            val totalGb = total / gb
+            val text = String.format(Locale.US, "%.1f / %.1f GB", usedGb, totalGb)
+            val progress = ((used.toDouble() / total.toDouble()) * 1000.0).roundToInt().coerceIn(0, 1000)
+            text to progress
+        } catch (_: Exception) {
+            "--" to 0
+        }
+    }
+
+    private fun readCpuInfo(): Pair<String, Int> {
+        val cpuRoot = File("/sys/devices/system/cpu")
+        val listed = try {
+            cpuRoot.listFiles { f -> f.isDirectory && isCpuCoreDir(f.name) }?.toList()
+        } catch (_: Exception) {
+            null
+        }
+        val coreDirs = if (!listed.isNullOrEmpty()) {
+            listed
+        } else {
+            val count = Runtime.getRuntime().availableProcessors().coerceIn(1, 16)
+            (0 until count).map { File(cpuRoot, "cpu$it") }
+        }
+
+        var curSumKhz = 0.0
+        var curCount = 0
+        var ratioSum = 0.0
+        var ratioCount = 0
+
+        for (dir in coreDirs) {
+            val cpufreq = File(dir, "cpufreq")
+            val cur = readLongFile(File(cpufreq, "scaling_cur_freq")) ?: continue
+            if (cur <= 0L) continue
+            curSumKhz += cur.toDouble()
+            curCount++
+
+            val min = readLongFile(File(cpufreq, "cpuinfo_min_freq"))
+                ?: readLongFile(File(cpufreq, "scaling_min_freq"))
+            val max = readLongFile(File(cpufreq, "cpuinfo_max_freq"))
+                ?: readLongFile(File(cpufreq, "scaling_max_freq"))
+            if (min != null && max != null) {
+                if (max > min) {
+                    val ratio = ((cur - min).toDouble() / (max - min).toDouble()).coerceIn(0.0, 1.0)
+                    ratioSum += ratio
+                    ratioCount++
+                } else if (max > 0L) {
+                    val ratio = (cur.toDouble() / max.toDouble()).coerceIn(0.0, 1.0)
+                    ratioSum += ratio
+                    ratioCount++
+                }
+            }
+        }
+
+        if (curCount == 0) return "--" to 0
+        val avgGhz = (curSumKhz / curCount) / 1_000_000.0
+        val text = String.format(Locale.US, "%.1f GHz", avgGhz)
+        val progress = if (ratioCount > 0) {
+            ((ratioSum / ratioCount) * 1000.0).roundToInt().coerceIn(0, 1000)
+        } else {
+            0
+        }
+        return text to progress
+    }
+
+    private fun isCpuCoreDir(name: String): Boolean {
+        if (!name.startsWith("cpu") || name.length <= 3) return false
+        for (i in 3 until name.length) {
+            if (name[i] !in '0'..'9') return false
+        }
+        return true
+    }
+
+    private fun readLongFile(file: File): Long? {
+        return try {
+            BufferedReader(FileReader(file)).use { it.readLine()?.trim()?.toLongOrNull() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readTemperatureInfo(): Pair<String, Int> {
+        val thermal = readThermalServiceTemperature()
+        if (thermal != null) {
+            return thermal
+        }
+        return readBatteryTemperatureFallback()
+    }
+
+    private fun readThermalServiceTemperature(): Pair<String, Int>? {
+        val dump = dumpThermalService() ?: return null
+        if (dump.isBlank()) return null
+        val lines = dump.lineSequence().toList()
+        val halReadings = parseThermalSection(lines, "Current temperatures from HAL:")
+        val readings = if (halReadings.isNotEmpty()) {
+            halReadings
+        } else {
+            parseThermalSection(lines, "Cached temperatures:")
+        }
+        if (readings.isEmpty()) return null
+
+        val cpuTemp = readings
+            .filter { it.type == 0 }
+            .maxOfOrNull { it.value }
+            ?: readings
+                .filter {
+                    it.name.contains("soc", ignoreCase = true) ||
+                        it.name.contains("cpu", ignoreCase = true)
+                }
+                .maxOfOrNull { it.value }
+        val gpuTemp = readings
+            .filter { it.type == 1 }
+            .maxOfOrNull { it.value }
+
+        val primary = cpuTemp ?: return null
+        val cpuInt = primary.roundToInt()
+        val text = if (gpuTemp != null) {
+            "${cpuInt}°C · GPU ${gpuTemp.roundToInt()}°C"
+        } else {
+            "${cpuInt}°C"
+        }
+        val progress = (((primary - 30.0) / 60.0).coerceIn(0.0, 1.0) * 1000.0).roundToInt()
+        return text to progress
+    }
+
+    private fun dumpThermalService(): String? {
+        var tempFile: File? = null
+        return try {
+            val serviceManager = Class.forName("android.os.ServiceManager")
+            val getService = serviceManager.getMethod("getService", String::class.java)
+            val binder = getService.invoke(null, "thermalservice") as? IBinder ?: return null
+            val dir = appContext.cacheDir ?: return null
+            if (!dir.exists()) dir.mkdirs()
+            val file = File.createTempFile("thermal_", ".tmp", dir)
+            tempFile = file
+            FileOutputStream(file).use { fos ->
+                binder.dump(fos.fd, emptyArray())
+            }
+            file.readText()
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                tempFile?.delete()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun parseThermalSection(lines: List<String>, header: String): List<ThermalReading> {
+        val startIndex = lines.indexOfFirst { it.trim().startsWith(header, ignoreCase = true) }
+        if (startIndex < 0) return emptyList()
+        val result = mutableListOf<ThermalReading>()
+        for (i in (startIndex + 1) until lines.size) {
+            val line = lines[i]
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+            val tempIdx = trimmed.indexOf("Temperature{")
+            if (tempIdx < 0) {
+                if (!line[0].isWhitespace() || trimmed.endsWith(":")) {
+                    break
+                }
+                continue
+            }
+            val entry = trimmed.substring(tempIdx)
+            val value = THERMAL_VALUE_REGEX.find(entry)?.groupValues?.get(1)?.toDoubleOrNull()
+                ?: continue
+            if (!value.isFinite() || value <= -40.0 || value > 150.0) continue
+            val type = THERMAL_TYPE_REGEX.find(entry)?.groupValues?.get(1)?.toIntOrNull()
+                ?: continue
+            val name = THERMAL_NAME_REGEX.find(entry)?.groupValues?.get(1)?.trim().orEmpty()
+            result.add(ThermalReading(value = value, type = type, name = name))
+        }
+        return result
+    }
+
+    private fun readBatteryTemperatureFallback(): Pair<String, Int> {
+        return try {
+            val batteryIntent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val tenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                ?: Int.MIN_VALUE
+            if (tenths == Int.MIN_VALUE || tenths <= -500 || tenths >= 1500) {
+                "--" to 0
+            } else {
+                val tempC = tenths / 10.0
+                val progress = (((tempC - 20.0) / 30.0).coerceIn(0.0, 1.0) * 1000.0).roundToInt()
+                "Pil ${tempC.roundToInt()}°C" to progress
+            }
+        } catch (_: Exception) {
+            "--" to 0
         }
     }
 
@@ -1865,10 +2281,12 @@ class GlanceView(
             }
         }
         scheduleMediaProgressTick()
+        scheduleSystemTick()
     }
 
     private fun unregisterLiveUpdates() {
         mainHandler.removeCallbacks(mediaProgressTicker)
+        stopSystemTick()
         if (liveRegistered) {
             try {
                 context.unregisterReceiver(systemReceiver)
@@ -1953,9 +2371,17 @@ class GlanceView(
         private const val DEFAULT_LON = 32.6204
         private const val DEFAULT_CITY = "Karabük"
         private const val WEATHER_CACHE_TTL_MS = 30L * 60L * 1000L
+        private const val SYSTEM_REFRESH_INTERVAL_MS = 2000L
+
+        private val THERMAL_VALUE_REGEX = Regex("""mValue=([^,}\s]+)""")
+        private val THERMAL_TYPE_REGEX = Regex("""mType=(-?\d+)""")
+        private val THERMAL_NAME_REGEX = Regex("""mName=([^,}]+)""")
 
         private val weatherExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
             Thread(r, "glance-weather-daily").apply { isDaemon = true }
+        }
+        private val systemExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "glance-system-stats").apply { isDaemon = true }
         }
 
         private val COLOR_BACKDROP = Color.parseColor("#9406070A")

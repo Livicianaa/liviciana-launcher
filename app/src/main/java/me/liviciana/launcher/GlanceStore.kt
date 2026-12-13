@@ -10,7 +10,8 @@ class GlanceStore(context: Context) {
         val widgetIds = getWidgetIds()
         val validWidgetKeys = widgetIds.map { widgetCardId(it) }.toSet()
 
-        if (sp.getInt(KEY_ORDER_VERSION, 1) < CURRENT_ORDER_VERSION) {
+        val version = sp.getInt(KEY_ORDER_VERSION, 1)
+        if (version < 2) {
             val migrated = DEFAULT_ORDER.toMutableList()
             for (id in widgetIds) {
                 val key = widgetCardId(id)
@@ -37,6 +38,9 @@ class GlanceStore(context: Context) {
         }
 
         list.remove(CARD_ADD_WIDGET)
+        if (version < CURRENT_ORDER_VERSION && CARD_SYSTEM !in list) {
+            insertSystemCard(list)
+        }
         for (id in widgetIds) {
             val key = widgetCardId(id)
             if (!list.contains(key)) {
@@ -44,6 +48,12 @@ class GlanceStore(context: Context) {
             }
         }
         list.add(CARD_ADD_WIDGET)
+        if (version < CURRENT_ORDER_VERSION) {
+            sp.edit()
+                .putString(KEY_CARD_ORDER, list.joinToString(SEP))
+                .putInt(KEY_ORDER_VERSION, CURRENT_ORDER_VERSION)
+                .apply()
+        }
         return list
     }
 
@@ -107,6 +117,7 @@ class GlanceStore(context: Context) {
                     insertBeforeWidgets(list, cardId)
                 }
             }
+            CARD_SYSTEM -> insertSystemCard(list)
             else -> insertBeforeWidgets(list, cardId)
         }
         setCardOrder(list)
@@ -151,6 +162,20 @@ class GlanceStore(context: Context) {
         }
     }
 
+    private fun insertSystemCard(list: MutableList<String>) {
+        val afterHalfIdx = maxOf(list.indexOf(CARD_BATTERY), list.indexOf(CARD_STORAGE))
+        if (afterHalfIdx >= 0) {
+            list.add(afterHalfIdx + 1, CARD_SYSTEM)
+            return
+        }
+        val mediaIdx = list.indexOf(CARD_MEDIA)
+        if (mediaIdx >= 0) {
+            list.add(mediaIdx, CARD_SYSTEM)
+            return
+        }
+        insertBeforeWidgets(list, CARD_SYSTEM)
+    }
+
     private fun insertBeforeWidgets(list: MutableList<String>, cardId: String) {
         val idx = list.indexOfFirst { isWidgetCard(it) || it == CARD_ADD_WIDGET }
         if (idx >= 0) list.add(idx, cardId) else list.add(cardId)
@@ -164,13 +189,14 @@ class GlanceStore(context: Context) {
         private const val PREFS_NAME = "glance"
         private const val KEY_CARD_ORDER = "card_order"
         private const val KEY_ORDER_VERSION = "card_order_version"
-        private const val CURRENT_ORDER_VERSION = 2
+        private const val CURRENT_ORDER_VERSION = 3
         private const val KEY_WIDGET_IDS = "widget_ids"
         private const val SEP = ","
 
         const val CARD_WEATHER = "weather"
         const val CARD_BATTERY = "battery"
         const val CARD_STORAGE = "storage"
+        const val CARD_SYSTEM = "system"
         const val CARD_MEDIA = "media"
         const val CARD_ADD_WIDGET = "add_widget"
         const val WIDGET_PREFIX = "widget:"
@@ -179,6 +205,7 @@ class GlanceStore(context: Context) {
             CARD_WEATHER,
             CARD_BATTERY,
             CARD_STORAGE,
+            CARD_SYSTEM,
             CARD_MEDIA,
             CARD_ADD_WIDGET
         )
@@ -187,6 +214,7 @@ class GlanceStore(context: Context) {
             CARD_WEATHER,
             CARD_BATTERY,
             CARD_STORAGE,
+            CARD_SYSTEM,
             CARD_MEDIA
         )
 
